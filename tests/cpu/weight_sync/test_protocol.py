@@ -1043,9 +1043,11 @@ def test_a_communicator_aborted_mid_update_keeps_the_engine_out_of_the_next_broa
     assert server.count("POST /update_weights") == 1
     client._transport.aborted = True
     client.update_named_param("b", torch.zeros(4, dtype=torch.bfloat16))
+    # Past the first chunk the sender refuses it, before its declare, and the wait for it raises.
+    client.flush_chunk()
 
     with pytest.raises(RuntimeError, match="aborted"):
-        client.flush_chunk()
+        client.await_sent_chunk()
 
     assert server.count("POST /update_weights") == 1
 
