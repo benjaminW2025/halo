@@ -41,7 +41,7 @@ from halo.models.moe.family_specs import find_moe_family_spec, moe_family_spelli
 from halo.models.peft_adapters import LoraFolds, adapted_tied_embeddings, lora_fold_targets
 from halo.runtime.collectives import collective_side_stream
 from halo.runtime.consensus import DeferredRankFailure, barrier_on_exit
-from halo.runtime.dtensor import materialize_dtensor
+from halo.runtime.dtensor import gather_full_tensor_batch, materialize_dtensor
 from halo.runtime.ranks import is_global_main_process
 from halo.weight_sync.chunking import WEIGHT_SYNC_CHUNK_BYTES
 from halo.weight_sync.registry import resolve_weight_sync_client
@@ -548,19 +548,32 @@ def _send_dense_weights(
     forwarder: _HubForwarder | None,
     folds: LoraFolds,
 ) -> None:
-    """COLLECTIVE. One ``full_tensor()`` over FSDP2 DP and TP, the hand-sliced TP shards through their own drain;
-    refuses a PEFT fold target the push did not send."""
+    """COLLECTIVE. The dense params gathered over FSDP2 DP and TP a batch at a time (:func:`gather_full_tensor_batch`),
+    the hand-sliced TP shards through their own drain; refuses a PEFT fold target the push did not send."""
     folded: set[int] = set()
-    # Stream gather→send→drop (a dict = full dense copy/rank: OOM at 70B+); param order keeps collectives in step.
+    batch: list[tuple[str, torch.Tensor]] = []
+    batch_bytes = 0
+
+    def send_batch() -> None:
+        gathered = gather_full_tensor_batch([data for _, data in batch])
+        if forwarder is not None:
+            for (name, _), data in zip(batch, gathered, strict=True):
+                # An unsharded, unfolded param aliases the live weight; the client snapshots it, so no clone.
+                forwarder.send(name, data)
+        batch.clear()
+
+    # Bounded batches, not one dict of every full tensor, which would hold the whole dense model on each rank (OOM at
+    # 70B+); param order keeps the collectives in step.
     for name, param in _dense_params(model, ep_layers):
         if id(param) in folds:
             folded.add(id(param))
-        data = materialize_dtensor(lora_folded_data(param, folds))
-        if forwarder is not None:
-            # An unfolded param aliases the live weight; the client snapshots it, so no clone.
-            forwarder.send(name, data)
-        # Dropped before the next gather, so two full tensors are never alive at once.
-        del data
+        data = lora_folded_data(param, folds)
+        batch.append((name, data))
+        batch_bytes += data.numel() * data.element_size()
+        if batch_bytes >= WEIGHT_SYNC_CHUNK_BYTES:
+            send_batch()
+            batch_bytes = 0
+    send_batch()
     _reject_unpushed_folds(model, folds, folded)
 
     for name, full_tensor in iter_hand_sliced_full(model):
