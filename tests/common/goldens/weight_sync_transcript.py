@@ -397,8 +397,15 @@ class Driver:
             self.client.init_communicator(device=DEVICE)
 
     def update_named_param(self) -> None:
-        for name, dtype, shape in PAYLOADS[self.scenario.payload]:
-            self.client.update_named_param(name, torch.zeros(shape, dtype=dtype))
+        """The step's chunks settle within it, sent beside the caller or not, so the record does not race the
+        sender thread."""
+        try:
+            for name, dtype, shape in PAYLOADS[self.scenario.payload]:
+                self.client.update_named_param(name, torch.zeros(shape, dtype=dtype))
+        except BaseException:
+            self.client.settle_sent_chunk()
+            raise
+        self.client.await_sent_chunk()
 
     def finish_weight_update(self) -> None:
         self.client.finish_weight_update()
