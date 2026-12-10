@@ -555,24 +555,29 @@ def _send_dense_weights(
     batch_bytes = 0
 
     def send_batch() -> None:
+        nonlocal batch_bytes
         gathered = gather_full_tensor_batch([data for _, data in batch])
         if forwarder is not None:
             for (name, _), data in zip(batch, gathered, strict=True):
                 # An unsharded, unfolded param aliases the live weight; the client snapshots it, so no clone.
                 forwarder.send(name, data)
         batch.clear()
+        batch_bytes = 0
 
     # Bounded batches, not one dict of every full tensor, which would hold the whole dense model on each rank (OOM at
     # 70B+); param order keeps the collectives in step.
     for name, param in _dense_params(model, ep_layers):
         if id(param) in folds:
             folded.add(id(param))
-        data = lora_folded_data(param, folds)
-        batch.append((name, data))
-        batch_bytes += data.numel() * data.element_size()
+            # A fold is a new tensor, so it goes alone: no two are ever alive at once, the peak of a merge in place.
+            send_batch()
+            batch.append((name, lora_folded_data(param, folds)))
+            send_batch()
+            continue
+        batch.append((name, param.data))
+        batch_bytes += param.numel() * param.element_size()
         if batch_bytes >= WEIGHT_SYNC_CHUNK_BYTES:
             send_batch()
-            batch_bytes = 0
     send_batch()
     _reject_unpushed_folds(model, folds, folded)
 

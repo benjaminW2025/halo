@@ -119,7 +119,8 @@ The dense weights gather a batch at a time, each batch up to the chunk budget (`
 `halo/runtime/dtensor.py`): the row-sharded ones (FSDP2, HSDP) of one mesh dimension and dtype share one all-gather,
 bit-identical to `full_tensor()`, and any other layout gathers on its own. One `full_tensor()` per parameter costs about
 0.5 ms of host dispatch, which on gpt-oss-20b at EP2 on 4× H200 summed to 128 ms of a 0.75 s push; the all-gathers
-themselves took 4 ms. Every rank holds one gathered batch at a time, padding included.
+themselves took 4 ms. Every rank holds one gathered batch at a time, padding included. A PEFT-folded parameter is
+gathered alone, so no two folds are alive at once, the peak of a merge in place.
 
 The forwarding rank's peak during a sync is the assembled EP layer being sent (about 13 GB for one 397B
 layer, and the same again for the layer issued ahead), plus the snapshot of the chunk being sent and the engine path's
