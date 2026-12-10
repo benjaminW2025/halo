@@ -72,8 +72,10 @@ def _gather_row_shards(tensors: Sequence[DTensor], mesh: DeviceMesh, mesh_dim: i
     received = torch.empty(ranks * send.numel(), dtype=send.dtype, device=send.device)
     dist.all_gather_into_tensor(received, send, group=mesh.get_group(mesh_dim))
     by_rank = received.view(ranks, -1)
+    # Contiguous before the trim: a reshape of the strided rank columns can keep an odd stride on a size-1 dimension,
+    # which no byte view of the result takes.
     return [
-        by_rank[:, start : start + width].reshape(-1, *tensor.shape[1:])[: tensor.shape[0]]
+        by_rank[:, start : start + width].contiguous().view(-1)[: tensor.numel()].view(tensor.shape)
         for tensor, start, width in zip(tensors, starts, widths, strict=False)
     ]
 
