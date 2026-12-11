@@ -1,6 +1,7 @@
 """One weight update streamed to rollout servers, shared by a single server's client and by a group of servers: the chunk
 buffer and the open, send and close of an update, over the engine steps a subclass supplies."""
 
+import contextlib
 import logging
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
@@ -8,8 +9,13 @@ from collections.abc import Iterable
 import torch
 
 from halo.weight_sync.chunking import declared_co_load_groups, split_co_loaded
+from halo.weight_sync.clients.server_calls import AsyncCall
+from halo.weight_sync.transport.bounded_waits import CHUNK_SYNC_TIMEOUT_S
 
 logger = logging.getLogger(__name__)
+
+# How long past its own chunk deadline a chunk sent beside the caller may take: the 30 s drain of a failed chunk.
+_SENT_CHUNK_GRACE_S = 30.0
 
 
 class UpdateStream(ABC):
@@ -96,22 +102,43 @@ class UpdateStream(ABC):
             self._snapshot_event.synchronize()
 
     def flush_chunk(self) -> None:
-        """Send what is buffered as one chunk into the open update; an incomplete co-load group stays buffered."""
+        """Send what is buffered as one chunk into the open update; an incomplete co-load group stays buffered. Past
+        the first chunk the send runs beside the caller, who gathers the next chunk while the engine loads this one,
+        and its failure raises at the next flush or at the close. The next chunk is declared only once this one is
+        answered, so the engine receives the chunks in order."""
         chunk, held = split_co_loaded(self._param_buffer, self._co_load_groups)
         if not chunk:
             return
         # Completed before the quiesce, so a sticky CUDA error here leaves the engine serving.
         self.complete_snapshots()
         self._open_update()
-        self._transmit_chunk(chunk)
-        # Dropped only once on the wire, as a replayable failed chunk is re-sent by the reconnect path.
+        self.await_sent_chunk()
+        if self._chunks_sent:
+            # A sync no longer replays once a chunk landed, so nothing waits on this one before the next is gathered.
+            self._sent_chunk = AsyncCall(lambda: self._transmit_chunk_on_its_device(chunk), name="weight-sync chunk")
+        else:
+            self._transmit_chunk(chunk)
+        # Dropped once on the wire or with the sender, as a replayable failed chunk is re-sent by the reconnect path.
         self._param_buffer = held
         self._buffered_bytes = sum(snapshot.nbytes for _, snapshot in held)
+
+    def await_sent_chunk(self) -> None:
+        """Wait for the chunk sent beside the caller and raise its failure; a chunk still running past its deadline
+        leaves the engine unservable."""
+        sending, self._sent_chunk = self._sent_chunk, None
+        if sending is None:
+            return
+        try:
+            sending.wait(timeout=CHUNK_SYNC_TIMEOUT_S + _SENT_CHUNK_GRACE_S)
+        except TimeoutError:
+            self._mark_unusable()
+            raise
 
     def finish_weight_update(self) -> None:
         """Send the tail chunk, close the update and resume the engine(s); no-op if nothing was buffered."""
         if not self._param_buffer and not self._update_open:
             return
+        self.await_sent_chunk()
         # A group still incomplete at the tail never completes, and the engine drops a lone half silently.
         _, held = split_co_loaded(self._param_buffer, self._co_load_groups)
         if held:
@@ -133,6 +160,7 @@ class UpdateStream(ABC):
         self._update_open = False
         # Non-zero means the engine is partly rewritten.
         self._chunks_sent = 0
+        self._sent_chunk: AsyncCall | None = None
         self._snapshot_event: torch.cuda.Event | None = None
 
     def _open_update(self) -> None:
@@ -144,6 +172,20 @@ class UpdateStream(ABC):
         self._chunks_sent = 0
         self._start_engine_update()
         self._update_open = True
+
+    def settle_sent_chunk(self) -> None:
+        """Wait out the chunk sent beside the caller before an abort touches the update; never raises, as the caller
+        is already failing."""
+        try:
+            self.await_sent_chunk()
+        except Exception as e:
+            logger.warning(f"The weight-sync chunk in flight failed too: {e}")
+
+    def _transmit_chunk_on_its_device(self, chunk: list[tuple[str, torch.Tensor]]) -> None:
+        """:meth:`_transmit_chunk` from the sender thread, on the device the snapshots sit on."""
+        device = chunk[0][1].device
+        with torch.cuda.device(device) if device.type == "cuda" else contextlib.nullcontext():
+            self._transmit_chunk(chunk)
 
     def _transmit_chunk(self, chunk: list[tuple[str, torch.Tensor]], final: bool = False) -> None:
         """Put one chunk on the wire, counting it and disowning the engine when it fails mid-update."""

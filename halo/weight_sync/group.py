@@ -111,6 +111,7 @@ class WeightSyncGroup(UpdateStream):
         )
 
     def abort_weight_update(self) -> None:
+        self.settle_sent_chunk()
         self.drain_param_buffer()
         if not self._update_open:
             return

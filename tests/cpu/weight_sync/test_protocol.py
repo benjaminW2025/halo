@@ -8,6 +8,7 @@ import contextlib
 import logging
 import socket
 import threading
+import time
 from collections import deque
 
 import pytest
@@ -269,8 +270,10 @@ def test_a_mid_stream_abort_leaves_the_engine_paused_and_refuses_the_next_sync(s
     assert client._chunks_sent == 1 and server.update_open, "nothing was streamed — the test is vacuous"
 
     server.status["/update_weights"] = 500
+    # Past the first chunk the send runs beside the caller, so its failure raises at the close.
+    client.update_named_param("c", torch.zeros(512, dtype=torch.bfloat16))
     with pytest.raises(requests.exceptions.HTTPError, match="500"):
-        client.update_named_param("c", torch.zeros(512, dtype=torch.bfloat16))
+        client.finish_weight_update()
     client.abort_weight_update()
 
     assert server.count("POST /resume") == 0, "an engine holding a half-written model was resumed"
@@ -282,6 +285,61 @@ def test_a_mid_stream_abort_leaves_the_engine_paused_and_refuses_the_next_sync(s
         push(client, [("d", torch.zeros(4, dtype=torch.bfloat16))])
     client.close_communicator()
     assert server.paused is True, "close_communicator resumed a server that has to be restarted"
+
+
+def _wait_for_count(server, entry: str, count: int) -> None:
+    deadline = time.monotonic() + JOIN_TIMEOUT_S
+    while server.count(entry) < count and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+
+def test_past_the_first_chunk_the_send_runs_beside_the_caller(server, client, monkeypatch):
+    """The trainer gathers the next chunk while the engine loads this one, and only the next declare waits for this
+    reply, so the engine receives the chunks in order."""
+    monkeypatch.setattr(wsc, "broadcast_packed", _no_op_producer)
+    monkeypatch.setattr("halo.weight_sync.clients.base.WEIGHT_SYNC_CHUNK_BYTES", 512)
+    for name in ("a", "b"):  # 1 KiB each: the second sends the first chunk, which waits for its reply
+        client.update_named_param(name, torch.zeros(512, dtype=torch.bfloat16))
+    server.hold.add("/update_weights")
+
+    handed_off = _run_bounded(lambda: client.update_named_param("c", torch.zeros(512, dtype=torch.bfloat16)))
+    assert handed_off == [None], "the caller waited on the engine's reply to a chunk past the first"
+    _wait_for_count(server, "POST /update_weights", 2)
+
+    flushing = threading.Thread(
+        target=client.update_named_param, args=("d", torch.zeros(512, dtype=torch.bfloat16)), daemon=True
+    )
+    flushing.start()
+    time.sleep(0.2)
+    assert server.count("POST /update_weights") == 2, "a chunk was declared before the engine answered the one before"
+    server.release()
+    flushing.join(timeout=JOIN_TIMEOUT_S)
+    client.finish_weight_update()
+
+    declared = [body["update_info"]["names"] for path, body in server.posted if path == "/update_weights"]
+    assert declared == [["a"], ["b"], ["c"], ["d"]]
+    assert server.paused is False and server.update_open is False
+
+
+def test_an_abort_waits_out_the_chunk_in_flight_before_leaving_the_engine_paused(server, client, monkeypatch):
+    """Closing the session under a chunk the engine is still receiving would end its update mid-load."""
+    monkeypatch.setattr(wsc, "broadcast_packed", _no_op_producer)
+    monkeypatch.setattr("halo.weight_sync.clients.base.WEIGHT_SYNC_CHUNK_BYTES", 512)
+    for name in ("a", "b", "c"):  # the third hands the second chunk to the sender
+        client.update_named_param(name, torch.zeros(512, dtype=torch.bfloat16))
+    client.await_sent_chunk()  # answered before the hold, so only the next chunk is held
+    server.hold.add("/update_weights")
+    client.update_named_param("d", torch.zeros(512, dtype=torch.bfloat16))  # waits for b, hands c off
+    _wait_for_count(server, "POST /update_weights", 3)
+
+    aborting = threading.Thread(target=client.abort_weight_update, daemon=True)
+    aborting.start()
+    time.sleep(0.2)
+    assert aborting.is_alive(), "the abort did not wait for the chunk the engine was still receiving"
+    server.release()
+    aborting.join(timeout=JOIN_TIMEOUT_S)
+    assert not aborting.is_alive()
+    assert server.count("POST /resume") == 0 and server.paused is True
 
 
 def test_a_close_that_fails_after_chunks_landed_leaves_the_engine_paused(server, client, monkeypatch):
@@ -985,9 +1043,11 @@ def test_a_communicator_aborted_mid_update_keeps_the_engine_out_of_the_next_broa
     assert server.count("POST /update_weights") == 1
     client._transport.aborted = True
     client.update_named_param("b", torch.zeros(4, dtype=torch.bfloat16))
+    # Past the first chunk the sender refuses it, before its declare, and the wait for it raises.
+    client.flush_chunk()
 
     with pytest.raises(RuntimeError, match="aborted"):
-        client.flush_chunk()
+        client.await_sent_chunk()
 
     assert server.count("POST /update_weights") == 1
 

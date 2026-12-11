@@ -99,6 +99,13 @@ pinned host memory instead crosses PCIe twice before the NIC sees it: 19–24 GB
 staged on the device (8× B300 nodes over EFA; the vLLM rate measured on vLLM 0.26.0, the SGLang rate
 measured on SGLang 0.5.17).
 
+Past the first chunk, a chunk's send and the wait for its reply run on a thread beside the forwarding rank, which
+gathers and snapshots the next chunk while the engine loads this one (`UpdateStream.flush_chunk`). The next chunk is
+declared only once this one is answered, so every engine receives the chunks in order, and the forwarding rank holds
+one more chunk of snapshots. A failed chunk raises at the next flush or at the close, and every abort first waits out
+the chunk in flight. The first chunk is sent in turn, so a sync that failed before any chunk landed still replays after
+a reconnect.
+
 The sync's expert gather delivers each layer to the forwarding rank alone, over the EP group's ring
 (`gather_cat_to_rank`: SUM-reduced byte windows, bit exact, one window on every other rank), so no other rank
 assembles a layer. A ring reduce moves about as many bytes per link as an all-gather; the gain is the absent assembly
@@ -107,6 +114,13 @@ not hold the forwarding rank join no expert collective, and expert-TP shards sti
 k+1's gather is issued on a side stream before layer k is forwarded (`HALO_WEIGHT_SYNC_GATHER_AHEAD`, 1 by default, 0
 for strictly in turn), in the same collective order on every rank. Each layer ahead keeps one more assembled layer on
 the forwarding GPU. Gathered checkpoint saves keep the all-rank gather.
+
+The dense weights gather a batch at a time, each batch up to the chunk budget (`gather_full_tensor_batch`,
+`halo/runtime/dtensor.py`): the row-sharded ones (FSDP2, HSDP) of one mesh dimension and dtype share one all-gather,
+bit-identical to `full_tensor()`, and any other layout gathers on its own. One `full_tensor()` per parameter costs about
+0.5 ms of host dispatch, which on gpt-oss-20b at EP2 on 4× H200 summed to 128 ms of a 0.75 s push; the all-gathers
+themselves took 4 ms. Every rank holds one gathered batch at a time, padding included. A PEFT-folded parameter is
+gathered alone, so no two folds are alive at once, the peak of a merge in place.
 
 The forwarding rank's peak during a sync is the assembled EP layer being sent (about 13 GB for one 397B
 layer, and the same again for the layer issued ahead), plus the snapshot of the chunk being sent and the engine path's
