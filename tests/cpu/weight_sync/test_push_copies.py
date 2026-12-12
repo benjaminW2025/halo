@@ -7,7 +7,7 @@ import torch
 
 from halo.trainers.grpo.rollout.weight_push import gather_and_send_weights
 from halo.weight_sync.transport.packed_broadcast import pack_tensors
-from tests.common.weight_sync import RecordingSender, ep_model
+from tests.common.weight_sync import RecordingSender, ep_model, gathering_on_the_host
 
 
 class _OwnershipSender(RecordingSender):
@@ -29,7 +29,8 @@ def test_no_tensor_on_a_live_weight_goes_out_as_owned(family):
     model = ep_model(family)
     live = {t.untyped_storage().data_ptr() for t in [*model.parameters(), *model.buffers()]}
     sender = _OwnershipSender()
-    gather_and_send_weights(model, sender)
+    with gathering_on_the_host():
+        gather_and_send_weights(model, sender)
 
     aliasing_owned = [name for name, owned in sender.owned.items() if owned and sender.storage[name] in live]
     assert not aliasing_owned, f"taken as owned while on a live weight's storage: {aliasing_owned}"
@@ -40,7 +41,8 @@ def test_a_converted_expert_bank_goes_out_as_owned():
     """gpt-oss's hub layout interleaves gate and up into a bank the push makes, which needs no snapshot."""
     model = ep_model("gpt_oss")
     sender = _OwnershipSender()
-    gather_and_send_weights(model, sender)
+    with gathering_on_the_host():
+        gather_and_send_weights(model, sender)
 
     gate_up = [name for name in sender.owned if name.endswith("experts.gate_up_proj")]
     assert gate_up, f"no gate_up bank pushed: {sorted(sender.owned)[:8]}"
