@@ -162,3 +162,7 @@ def test_an_engine_without_a_streamed_receiver_keeps_every_push_chunked(monkeypa
     _push(pool, _tensors(1))
 
     assert client.wire.streamed == [] and client.wire.chunk_names == first + first
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))
