@@ -17,7 +17,7 @@ WORLD_SIZE = 4
 PG_TIMEOUT = datetime.timedelta(seconds=90)
 _MEMBERS = [1, 2, 3]
 _ROWS, _COLS = 5, 3  # 60 bytes of float32 per rank
-_WINDOW = 16  # three whole windows inside every rank's span, and windows across each boundary
+_WINDOW = 16  # three whole windows inside every rank's span, windows across each boundary and a short tail
 
 
 def _shard(rank: int) -> torch.Tensor:
@@ -45,7 +45,8 @@ def _skips_worker(rank: int, dst: int, receive: bool) -> None:
         assert gathered is None
     span = _ROWS * _COLS * 4
     total, held = span * len(_MEMBERS), _MEMBERS.index(dst) * span
-    reduced = [start for start in range(0, total, _WINDOW) if not held <= start <= held + span - _WINDOW]
+    windows = [(start, min(start + _WINDOW, total)) for start in range(0, total, _WINDOW)]
+    reduced = [start for start, stop in windows if not held <= start < stop <= held + span]
     assert len(rounds) == len(reduced) < total // _WINDOW, (rounds, reduced)
 
 
