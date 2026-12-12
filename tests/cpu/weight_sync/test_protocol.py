@@ -346,8 +346,14 @@ def test_an_abort_waits_out_the_chunk_in_flight_before_leaving_the_engine_paused
 @pytest.mark.parametrize(
     ("buffered", "nbytes", "alone"),
     [(0, 1000, False), (500, 400, False), (500, 600, True), (600, 500, False), (100, 2000, True), (600, 900, False)],
-    ids=["nothing pending", "fits", "big and does not fit", "small and does not fit", "over the budget",
-         "pending half full"],
+    ids=[
+        "nothing pending",
+        "fits",
+        "big and does not fit",
+        "small and does not fit",
+        "over the budget",
+        "pending half full",
+    ],
 )
 def test_a_tensor_rides_alone_only_when_it_is_big_does_not_fit_and_the_pending_are_under_half(buffered, nbytes, alone):
     assert rides_alone(buffered, nbytes, 1024) is alone
