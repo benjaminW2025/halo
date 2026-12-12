@@ -3,7 +3,6 @@ a send per peer, keeping ~0.3 GiB per NVLink peer, so every other collective rai
 
 import datetime
 import json
-import math
 import os
 import pickle
 import re
@@ -103,8 +102,10 @@ def _rank_order_worker(rank: int, window: int | None) -> None:
         gathered = gather_on_rank0(_payload(rank))
     assert gathered == ([_payload(peer) for peer in range(WORLD_SIZE)] if rank == 0 else None)
     total = sum(len(pickle.dumps(_payload(peer))) for peer in range(WORLD_SIZE))
+    held_by_rank0 = len(pickle.dumps(_payload(0)))
     bound = collectives._GATHER_WINDOW_BYTES
-    assert len(rounds) == math.ceil(total / bound) and max(rounds) <= bound, (rounds, total, bound)
+    reduced = [start for start in range(0, total, bound) if min(start + bound, total) > held_by_rank0]
+    assert len(rounds) == len(reduced) and max(rounds) <= bound, (rounds, total, bound)
 
 
 def _unpickle_worker(rank: int) -> None:
