@@ -10,8 +10,10 @@ from typing import Any
 
 import torch
 
+from halo.env import weight_sync_streamed_push
 from halo.weight_sync.chunking import (
     WEIGHT_SYNC_CHUNK_BYTES,
+    ManifestEntry,
     resolve_sync_device,
     rides_alone,
     snapshot_to_sync_device,
@@ -27,6 +29,7 @@ from halo.weight_sync.group_layout import (
     validate_sync_topology,
 )
 from halo.weight_sync.staging import ChunkStager
+from halo.weight_sync.streamed_push import StreamedPush
 from halo.weight_sync.transport.rendezvous import is_local_address
 from halo.weight_sync.update_stream import UpdateStream
 
@@ -61,6 +64,11 @@ class WeightSyncPool:
         self._co_load_module_names: tuple[str, ...] | None = None
         # Only the pool knows when every server is done with a snapshot.
         self._buffered_bytes = 0
+        # The tensors of the last push that completed, in order, which the next one declares ahead; the push in
+        # progress records its own, or streams when it declared ahead.
+        self._manifest: list[ManifestEntry] | None = None
+        self._recording: list[ManifestEntry] = []
+        self._streamed: StreamedPush | None = None
         # The one staging every client of a ``per_server`` pool broadcasts from.
         self._stager: ChunkStager = client_cls.CHUNK_STAGER()
         # NCCL groups cannot form concurrently, so reconnects from parallel flush threads take turns.
@@ -156,11 +164,18 @@ class WeightSyncPool:
 
     def update_named_param(self, name: str, weights: torch.Tensor, *, owned: bool = False) -> None:
         """Buffer one shared snapshot in every client, sending the pending chunk to every server first when it would
-        overflow, as a snapshot may go only once every server sent it."""
+        overflow, as a snapshot may go only once every server sent it. A push declared ahead from the last one's
+        tensors streams ``weights`` instead (:class:`StreamedPush`)."""
         if not self._initialized:
             raise RuntimeError("WeightSyncPool not initialized. Call init_communicator() first.")
         if not self._clients:
             return
+        if self._streamed is None and not self._recording and self._manifest is not None:
+            self._streamed = StreamedPush(self._manifest, self._device, self._clients)
+        if self._streamed is not None:
+            self._streamed.add(name, weights)
+            return
+        self._recording.append(ManifestEntry.of(name, weights))
         alone = rides_alone(self._buffered_bytes, weights.nbytes, WEIGHT_SYNC_CHUNK_BYTES)
         snapshot = snapshot_to_sync_device(
             name,
@@ -183,11 +198,17 @@ class WeightSyncPool:
         shares the forwarding rank's GPU and NICs, so it costs the sum of the pushes, not the slowest one."""
         if not self._initialized or not self._clients:
             return
+        streamed, self._streamed = self._streamed, None
+        recorded, self._recording = self._recording, []
+        if streamed is not None:
+            streamed.require_complete()
         try:
             self._run_on_every_client(lambda index: self._clients[index].finish_weight_update(), "final flush")
         finally:
             self._stager.release()
         self._buffered_bytes = 0
+        if recorded and self._clients[0].STREAMS_DECLARED_PUSH and weight_sync_streamed_push():
+            self._manifest = recorded
 
     def abort_weight_update(self) -> None:
         """Close the open update on every server after a failed sync; never raises."""
@@ -198,6 +219,8 @@ class WeightSyncPool:
                 client.abort_weight_update()
         self._stager.release()
         self._buffered_bytes = 0
+        # The next push records its tensors again, as this one may have failed on a tensor its manifest did not hold.
+        self._manifest, self._recording, self._streamed = None, [], None
 
     def close_communicator(self) -> None:
         """Close every client; one marked restarted is released without contacting its old peer, which is gone."""

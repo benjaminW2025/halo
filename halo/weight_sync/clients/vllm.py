@@ -3,7 +3,7 @@ packed broadcasts into a layerwise reload. The vllm package is never imported.""
 
 import logging
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from functools import partial
 from typing import NoReturn
 
@@ -12,7 +12,7 @@ import torch
 
 from halo.env import parse_flag
 from halo.models.moe.family_specs import INKLING2, INKLING2_ATTENTION_LINEARS, MUSE_SPARK
-from halo.weight_sync.chunking import describe_chunk
+from halo.weight_sync.chunking import ManifestEntry, describe_chunk
 from halo.weight_sync.clients.base import (
     CLEANUP_TIMEOUT_S,
     GENERATION_PROBE_TIMEOUT_S,
@@ -30,7 +30,12 @@ from halo.weight_sync.clients.base import (
 from halo.weight_sync.clients.server_calls import AsyncCall, announced_wait
 from halo.weight_sync.staging import PackedChunkStager, StagedChunk
 from halo.weight_sync.transport.bounded_waits import CHUNK_SYNC_TIMEOUT_S
-from halo.weight_sync.transport.packed_broadcast import PACKED_BUFFER_BYTES, PACKED_NUM_BUFFERS, broadcast_packed
+from halo.weight_sync.transport.packed_broadcast import (
+    PACKED_BUFFER_BYTES,
+    PACKED_NUM_BUFFERS,
+    broadcast_buffer,
+    broadcast_packed,
+)
 from halo.weight_sync.transport.pynccl import PyNcclCommunicator, UniqueIdStore
 from halo.weight_sync.transport.rendezvous import RendezvousListener
 
@@ -64,6 +69,8 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
     GROUP_HOST_ENV = "VLLM_GROUP_HOST"
     REPORTS_INSTANCE_ID = True
     CHUNK_STAGER = PackedChunkStager
+    # The packed receiver loads one buffer while the next arrives, which only a request of several buffers uses.
+    STREAMS_DECLARED_PUSH = True
     PAUSE_ENDPOINT = "/pause"
     # mode=keep resumes in-flight generations under the new weights (the staleness the IS ratio corrects);
     # vLLM's default abort returns each as a fragment with an ordinary stop reason.
@@ -350,11 +357,8 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
 
     def prepare_chunk_send(self, chunk: list[tuple[str, torch.Tensor]]) -> None:
         """Everything that can refuse the chunk runs first, as the RPC holds the engine in its collective."""
-        communicator = self._require_communicator()
-        device = communicator.device
-        if self._packed_streams is None and torch.device(device).type == "cuda":
-            with torch.cuda.device(device):
-                self._packed_streams = [torch.cuda.Stream() for _ in range(PACKED_NUM_BUFFERS)]
+        device = self._require_communicator().device
+        self._ensure_packed_streams()
         # A copy made on a pack stream would stay in that stream's pool, so the producer copies nothing.
         misplaced = [name for name, param in chunk if param.device != device]
         if misplaced:
@@ -372,6 +376,27 @@ class VLLMWeightSyncClient(WeightSyncClientBase):
             timeout=CHUNK_SYNC_TIMEOUT_S,
             json={"update_info": {"names": names, "dtype_names": dtype_names, "shapes": shapes}},
         )
+
+    def _ensure_packed_streams(self) -> list[torch.cuda.Stream] | None:
+        device = self._require_communicator().device
+        if self._packed_streams is None and torch.device(device).type == "cuda":
+            with torch.cuda.device(device):
+                self._packed_streams = [torch.cuda.Stream() for _ in range(PACKED_NUM_BUFFERS)]
+        return self._packed_streams
+
+    def _declare_streamed(self, entries: Sequence[ManifestEntry]) -> list[AsyncCall]:
+        return [self.declare_chunk([(entry.name, entry.placeholder()) for entry in entries], final=False)]
+
+    def send_wire_buffer(
+        self, buffer: torch.Tensor, *, ready: torch.cuda.Event | None, index: int
+    ) -> torch.cuda.Event | None:
+        streams = self._ensure_packed_streams()
+        stream = None if streams is None else streams[index % PACKED_NUM_BUFFERS]
+        return broadcast_buffer(buffer, self._transport, stream, ready=ready)
+
+    def _fail_streamed(self, error: BaseException, declared: list[AsyncCall]) -> NoReturn:
+        self._mark_unusable()
+        self._fail_chunk(error, declared[0])
 
     def send_staged(self, staged: StagedChunk) -> None:
         broadcast_packed(staged.wire, group=self._transport, streams=self._packed_streams, ready=staged.ready)

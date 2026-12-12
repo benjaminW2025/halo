@@ -12,7 +12,7 @@ from typing import NoReturn
 
 import torch
 
-from halo.weight_sync.chunking import resolve_sync_device
+from halo.weight_sync.chunking import ManifestEntry, resolve_sync_device
 from halo.weight_sync.clients.base import (
     CLEANUP_TIMEOUT_S,
     GROUP_FORMATION_TIMEOUT_S,
@@ -62,6 +62,7 @@ class WeightSyncGroup(UpdateStream):
         """``members`` and ``nodes`` are in config order; formation sorts both by node."""
         self.BACKEND_NAME = members[0].BACKEND_NAME
         self.CO_LOADED_PARAM_GROUPS = members[0].CO_LOADED_PARAM_GROUPS
+        self.STREAMS_DECLARED_PUSH = members[0].STREAMS_DECLARED_PUSH
         super().__init__()
         self._members = list(members)
         for member in self._members:
@@ -332,6 +333,25 @@ class WeightSyncGroup(UpdateStream):
             wait_for_calls([*declared, sent], timeout=CHUNK_SYNC_TIMEOUT_S)
         except BaseException as e:
             self._fail_group(e, declared)
+
+    def _declare_streamed(self, entries: Sequence[ManifestEntry]) -> list[AsyncCall]:
+        self.leader.prepare_chunk_send([])
+        placeholders = [(entry.name, entry.placeholder()) for entry in entries]
+        declared: list[AsyncCall] = []
+        try:
+            for member in self._members:
+                declared.append(member.declare_chunk(placeholders, False))
+        except BaseException as e:
+            self._fail_group(e, declared)
+        return declared
+
+    def send_wire_buffer(
+        self, buffer: torch.Tensor, *, ready: torch.cuda.Event | None, index: int
+    ) -> torch.cuda.Event | None:
+        return self.leader.send_wire_buffer(buffer, ready=ready, index=index)
+
+    def _fail_streamed(self, error: BaseException, declared: list[AsyncCall]) -> NoReturn:
+        self._fail_group(error, declared)
 
     def _send_on_leader(self, chunk: list[tuple[str, torch.Tensor]]) -> None:
         device = self.leader.sync_device

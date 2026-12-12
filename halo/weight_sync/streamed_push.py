@@ -1,0 +1,101 @@
+"""A push declared ahead from the manifest of the previous one: every server takes the whole push as one update request,
+and each tensor is copied once, as it arrives, into its place in one of the rolling wire buffers the request is cut
+into. The engine loads one buffer while the next arrives, and the trainer holds those buffers alone."""
+
+import logging
+from collections.abc import Sequence
+
+import torch
+
+from halo.weight_sync.chunking import ManifestEntry, plan_wire_buffers, validate_pushed_param
+from halo.weight_sync.transport.packed_broadcast import PACKED_BUFFER_BYTES, PACKED_NUM_BUFFERS
+from halo.weight_sync.update_stream import UpdateStream
+
+logger = logging.getLogger(__name__)
+
+
+class StreamedPush:
+    """One push into every stream of ``streams``, which must each send the tensors of ``manifest`` in its order. A
+    tensor that differs from its entry raises before it is copied; once the request is declared, the raise leaves the
+    engines unservable, as a failed chunk does."""
+
+    def __init__(self, manifest: Sequence[ManifestEntry], device: torch.device, streams: Sequence[UpdateStream]):
+        self._manifest = manifest
+        self._device = device
+        self._streams = streams
+        self._buffers = plan_wire_buffers(manifest, PACKED_BUFFER_BYTES)
+        self._buffer_of: list[int] = []
+        self._offset_of: list[int] = []
+        sizes = []
+        for index, entries in enumerate(self._buffers):
+            offset = 0
+            for entry in entries:
+                self._buffer_of.append(index)
+                self._offset_of.append(offset)
+                offset += manifest[entry].nbytes
+            sizes.append(offset)
+        self._sizes = sizes
+        self._slots: list[torch.Tensor] = []
+        # Per slot, the events the sends of the buffer it last carried retire on, which its next buffer waits for.
+        self._readers: list[list[torch.cuda.Event]] = [[] for _ in range(PACKED_NUM_BUFFERS)]
+        self._position = 0
+
+    def add(self, name: str, weights: torch.Tensor) -> None:
+        """Copy ``weights`` into its place on the wire, declaring the push first and sending each buffer it completes.
+        The copy is queued on the current stream, so the caller may reuse ``weights`` after it."""
+        validate_pushed_param(name, weights)
+        if self._position >= len(self._manifest):
+            raise RuntimeError(
+                f"Weight-sync push sent {name!r} past the {len(self._manifest)} tensors its manifest declared: a push "
+                f"must send the tensors of the one before it, in the same order."
+            )
+        expected = self._manifest[self._position]
+        if ManifestEntry.of(name, weights) != expected:
+            raise RuntimeError(
+                f"Weight-sync push sent {name!r} ({weights.dtype}, {tuple(weights.shape)}) where its manifest declared "
+                f"{expected.name!r} ({expected.dtype}, {expected.shape}), tensor {self._position} of "
+                f"{len(self._manifest)}: a push must send the tensors of the one before it, in the same order."
+            )
+        if self._position == 0:
+            self._open()
+        buffer, offset = self._buffer_of[self._position], self._offset_of[self._position]
+        slot = self._slots[buffer % PACKED_NUM_BUFFERS]
+        caller = torch.cuda.current_stream(self._device) if self._device.type == "cuda" else None
+        if offset == 0 and caller is not None:
+            for read in self._readers[buffer % PACKED_NUM_BUFFERS]:
+                caller.wait_event(read)
+        source = weights.detach().reshape(-1).view(torch.uint8)
+        slot[offset : offset + source.numel()].copy_(source, non_blocking=True)
+        self._position += 1
+        if self._position == self._buffers[buffer].stop:
+            self._send(buffer, caller)
+
+    def require_complete(self) -> None:
+        """Raise unless every declared tensor was sent."""
+        if self._position != len(self._manifest):
+            missing = self._manifest[self._position].name
+            raise RuntimeError(
+                f"Weight-sync push ended after {self._position} of the {len(self._manifest)} tensors its manifest "
+                f"declared, first missing {missing!r}: a push must send the tensors of the one before it."
+            )
+
+    def _open(self) -> None:
+        """Declare the push on every stream and take the wire buffers, the largest buffer each."""
+        size = max(self._sizes)
+        slots = min(PACKED_NUM_BUFFERS, len(self._sizes))
+        self._slots = [torch.empty(size, dtype=torch.uint8, device=self._device) for _ in range(slots)]
+        for stream in self._streams:
+            stream.open_streamed_update(self._manifest)
+        logger.debug(f"Streaming {len(self._manifest)} tensors in {len(self._buffers)} buffers of up to {size} B")
+
+    def _send(self, buffer: int, caller: torch.cuda.Stream | None) -> None:
+        ready = None
+        if caller is not None:
+            ready = torch.cuda.Event()
+            ready.record(caller)
+        wire = self._slots[buffer % PACKED_NUM_BUFFERS][: self._sizes[buffer]]
+        self._readers[buffer % PACKED_NUM_BUFFERS] = [
+            read
+            for stream in self._streams
+            if (read := stream.send_streamed_buffer(wire, ready=ready, index=buffer)) is not None
+        ]

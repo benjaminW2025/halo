@@ -1,7 +1,8 @@
 """How the streamed weight sync cuts its chunks. Snapshots stay off pinned host memory, as a chunk that transits the
 host is copied out and back over PCIe, and those two copies would set the rate instead of the fabric."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
 
 import torch
 from torch.distributed.tensor import DTensor
@@ -18,6 +19,42 @@ WEIGHT_SYNC_CHUNK_BYTES = env_positive_int("HALO_WEIGHT_SYNC_CHUNK_MB", PACKED_B
 # layer's kernel tensors only once both have landed.
 _FP8_PAIR_GROUP = -1
 _FP8_PAIR_SIZE = 2
+
+
+@dataclass(frozen=True)
+class ManifestEntry:
+    """One tensor of a push as its update request declares it."""
+
+    name: str
+    dtype: torch.dtype
+    shape: tuple[int, ...]
+
+    @classmethod
+    def of(cls, name: str, tensor: torch.Tensor) -> "ManifestEntry":
+        return cls(name, tensor.dtype, tuple(tensor.shape))
+
+    @property
+    def nbytes(self) -> int:
+        return self.dtype.itemsize * torch.Size(self.shape).numel()
+
+    def placeholder(self) -> torch.Tensor:
+        """A data-less tensor of this shape and dtype, which an update request describes like the real one."""
+        return torch.empty(self.shape, dtype=self.dtype, device="meta")
+
+
+def plan_wire_buffers(entries: Sequence[ManifestEntry], buffer_bytes: int = PACKED_BUFFER_BYTES) -> list[range]:
+    """The entries each packed buffer of one update request carries, in order. A buffer closes once past
+    ``buffer_bytes``, the cut the engine's packed receiver makes over the declared names."""
+    buffers: list[range] = []
+    start, size = 0, 0
+    for index, entry in enumerate(entries):
+        size += entry.nbytes
+        if size > buffer_bytes:
+            buffers.append(range(start, index + 1))
+            start, size = index + 1, 0
+    if start < len(entries):
+        buffers.append(range(start, len(entries)))
+    return buffers
 
 
 def describe_chunk(chunk: list[tuple[str, torch.Tensor]]) -> tuple[list[str], list[str], list[list[int]]]:
@@ -102,6 +139,18 @@ def snapshot_to_sync_device(
     chunk if ``weights`` would pass ``budget``. An alias would let the next optimizer step rewrite a buffered weight.
     ``owned`` says the caller made ``weights`` for this push and keeps no other reference, so a contiguous one already
     on ``device`` is its own snapshot. Async, completed by the flush. A param no broadcast can carry raises first, before it can quiesce an engine."""
+    validate_pushed_param(name, weights)
+    if buffered_bytes > 0 and buffered_bytes + weights.nbytes > budget:
+        flush()
+    if owned and weights.is_contiguous() and (device is None or weights.device == device):
+        return weights
+    snapshot = torch.empty_like(weights, memory_format=torch.contiguous_format, device=device)
+    snapshot.copy_(weights.detach(), non_blocking=True)
+    return snapshot
+
+
+def validate_pushed_param(name: str, weights: torch.Tensor) -> None:
+    """Raise on a param no broadcast can carry."""
     if isinstance(weights, DTensor):
         raise TypeError(
             f"Parameter {name!r} is a DTensor: the weight-sync client broadcasts raw local storage but "
@@ -114,10 +163,3 @@ def snapshot_to_sync_device(
             f"which needs a last dimension, and the consumer rebuilds it from the declared shape. "
             f"Give the parameter an explicit shape (e.g. (1,)) in the model."
         )
-    if buffered_bytes > 0 and buffered_bytes + weights.nbytes > budget:
-        flush()
-    if owned and weights.is_contiguous() and (device is None or weights.device == device):
-        return weights
-    snapshot = torch.empty_like(weights, memory_format=torch.contiguous_format, device=device)
-    snapshot.copy_(weights.detach(), non_blocking=True)
-    return snapshot

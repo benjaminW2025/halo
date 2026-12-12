@@ -4,12 +4,13 @@ buffer and the open, send and close of an update, over the engine steps a subcla
 import contextlib
 import logging
 from abc import ABC, abstractmethod
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from typing import NoReturn
 
 import torch
 
-from halo.weight_sync.chunking import declared_co_load_groups, split_co_loaded
-from halo.weight_sync.clients.server_calls import AsyncCall
+from halo.weight_sync.chunking import ManifestEntry, declared_co_load_groups, split_co_loaded
+from halo.weight_sync.clients.server_calls import AsyncCall, wait_for_calls
 from halo.weight_sync.transport.bounded_waits import CHUNK_SYNC_TIMEOUT_S
 
 logger = logging.getLogger(__name__)
@@ -27,6 +28,8 @@ class UpdateStream(ABC):
     BACKEND_NAME: str
     # Per-module parameter suffixes the engine's loader takes only together, so they ride one chunk.
     CO_LOADED_PARAM_GROUPS: tuple[tuple[str, ...], ...] = ()
+    # Whether the engine takes a whole push as one request streamed in packed buffers (:class:`StreamedPush`).
+    STREAMS_DECLARED_PUSH = False
 
     def __init__(self) -> None:
         # Set once an interrupted sync left the engine unservable; every later sync is refused with it.
@@ -44,6 +47,20 @@ class UpdateStream(ABC):
     @abstractmethod
     def _finish_engine_update(self, tail: list[tuple[str, torch.Tensor]]) -> None:
         """Send ``tail`` (possibly empty) as the final chunk and end the update's session."""
+
+    def _declare_streamed(self, entries: Sequence[ManifestEntry]) -> list[AsyncCall]:
+        """Start every engine's receive of ``entries`` as one request; the calls end once each has loaded them."""
+        raise RuntimeError(f"{self.BACKEND_NAME} takes no streamed push (STREAMS_DECLARED_PUSH is unset).")
+
+    def send_wire_buffer(
+        self, buffer: torch.Tensor, *, ready: torch.cuda.Event | None, index: int
+    ) -> torch.cuda.Event | None:
+        """Queue wire buffer ``index`` of a declared request once ``ready``; returns the event its read retires on."""
+        raise RuntimeError(f"{self.BACKEND_NAME} takes no streamed push (STREAMS_DECLARED_PUSH is unset).")
+
+    def _fail_streamed(self, error: BaseException, declared: list[AsyncCall]) -> NoReturn:
+        """Raise ``error``, or an engine's own failure on ``declared``, once the engines are marked unusable."""
+        raise error
 
     @abstractmethod
     def _mark_unusable(self) -> None:
@@ -132,6 +149,42 @@ class UpdateStream(ABC):
             self._param_buffer = pending + self._param_buffer
             self._buffered_bytes += pending_bytes
 
+    def open_streamed_update(self, entries: Sequence[ManifestEntry]) -> None:
+        """Open the update and declare all of ``entries`` as one request, whose bytes :meth:`send_streamed_buffer`
+        streams. From the declare on the engine waits in its receive, so the sync can no longer be replayed."""
+        self._open_update()
+        self._streamed = self._declare_streamed(entries)
+        self._chunks_sent += 1
+
+    def send_streamed_buffer(
+        self, buffer: torch.Tensor, *, ready: torch.cuda.Event | None, index: int
+    ) -> torch.cuda.Event | None:
+        """Queue wire buffer ``index`` of the declared request once ``ready`` passed; returns the event its read retires
+        on. An engine whose request already ended, which it does only on a failure, fails the push here."""
+        ended = [call for call in self._streamed if not call.is_alive()]
+        if ended:
+            self._fail_streamed(
+                RuntimeError(f"a {self.BACKEND_NAME} server ended its streamed update before buffer {index} was sent"),
+                self._streamed,
+            )
+        try:
+            return self.send_wire_buffer(buffer, ready=ready, index=index)
+        except BaseException as e:
+            self._fail_streamed(e, self._streamed)
+
+    def _await_streamed(self) -> None:
+        """Wait for every engine to load the streamed request."""
+        declared, self._streamed = self._streamed, []
+        if not declared:
+            return
+        try:
+            if len(declared) == 1:
+                declared[0].wait(timeout=CHUNK_SYNC_TIMEOUT_S)
+            else:
+                wait_for_calls(declared, timeout=CHUNK_SYNC_TIMEOUT_S)
+        except BaseException as e:
+            self._fail_streamed(e, declared)
+
     def await_sent_chunk(self) -> None:
         """Wait for the chunk sent beside the caller and raise its failure; a chunk still running past its deadline
         leaves the engine unservable."""
@@ -156,6 +209,7 @@ class UpdateStream(ABC):
         self._await_opening()
         if not self._param_buffer and not self._update_open:
             return
+        self._await_streamed()
         self.await_sent_chunk()
         # A group still incomplete at the tail never completes, and the engine drops a lone half silently.
         _, held = split_co_loaded(self._param_buffer, self._co_load_groups)
@@ -181,6 +235,8 @@ class UpdateStream(ABC):
         self._sent_chunk: AsyncCall | None = None
         self._opening: AsyncCall | None = None
         self._unanswered: list[tuple[str, torch.Tensor]] | None = None
+        # The requests of a streamed push, one per engine, until they are answered.
+        self._streamed: list[AsyncCall] = []
         self._snapshot_event: torch.cuda.Event | None = None
 
     def open_update_ahead(self) -> None:

@@ -123,6 +123,12 @@ def weight_sync_gather_ahead() -> int:
     return env_non_negative_int("HALO_WEIGHT_SYNC_GATHER_AHEAD", 1)
 
 
+def weight_sync_streamed_push() -> bool:
+    """Whether the RL weight sync declares every push after the first as one request, from the previous push's tensors,
+    to an engine that takes one; off, each chunk is its own request."""
+    return env_flag("HALO_WEIGHT_SYNC_STREAMED", True)
+
+
 def watchdog_bounded_seconds() -> float:
     """Longest a rank may block in one rollout call, since every peer waits at the next collective."""
     return nccl_timeout().total_seconds() * WATCHDOG_WARN_FRACTION

@@ -109,6 +109,17 @@ of snapshots. A failed chunk raises at the next flush or at the close, and every
 flight. The first chunk stays buffered until it is answered and goes back ahead of what followed it if it fails, so a
 sync that failed before any chunk landed still replays whole after a reconnect.
 
+On vLLM every push after the first is **declared ahead** (`StreamedPush`, `HALO_WEIGHT_SYNC_STREAMED`, on by default):
+the pool keeps the names, dtypes and shapes the last complete push sent, in order, and declares the next push as one
+`/update_weights` request per server. vLLM's packed receiver cuts a request into 1 GiB buffers and loads one while the
+next arrives, which a request of one chunk never uses; one request also spares the round trip of every chunk after the
+first. The trainer copies each tensor, as it arrives, into its place in one of two rolling wire buffers cut where the
+receiver cuts, and broadcasts a buffer once it is full; a buffer is refilled only after its last broadcast retired, so
+the forwarding rank holds two buffers and no snapshots. A tensor that differs from the manifest raises before it is
+copied: on the first tensor nothing was declared and the next push records its tensors again, past it every server
+waits in its receive and is left paused, as after a failed chunk. A push that ends short of the manifest raises at the
+close. SGLang has no such receiver, so its pushes stay chunked.
+
 The sync's expert gather delivers each layer to the forwarding rank alone, over the EP group's ring
 (`gather_cat_to_rank`: SUM-reduced byte windows, bit exact, one window on every other rank), so no other rank
 assembles a layer. A ring reduce moves about as many bytes per link as an all-gather; the gain is the absent assembly

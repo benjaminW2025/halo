@@ -80,12 +80,43 @@ class StockModel(nn.Module):
         self.weight = nn.Parameter(torch.zeros(1))
 
 
+class _StreamedRequest:
+    """A streamed update request held open until the client waits for it, which decodes the bytes it received."""
+
+    name = "streamed update"
+    error = None
+
+    def __init__(self, wire: "Wire", entries) -> None:
+        self._wire = wire
+        self._entries = list(entries)
+        self.buffers: list[torch.Tensor] = []
+        self._answered = False
+
+    def is_alive(self) -> bool:
+        return not self._answered
+
+    def wait(self, timeout: float) -> None:
+        self._answered = True
+        received = torch.cat(self.buffers) if self.buffers else torch.empty(0, dtype=torch.uint8)
+        chunk, offset = [], 0
+        for entry in self._entries:
+            raw = received[offset : offset + entry.nbytes]
+            chunk.append((entry.name, raw.view(entry.dtype).view(entry.shape)))
+            offset += entry.nbytes
+        assert offset == received.numel(), f"{received.numel()} B received for {offset} B declared"
+        self._wire.chunks.append(chunk if self._wire.retain else [(name, None) for name, _ in chunk])
+
+    def join(self, grace: float) -> "_StreamedRequest":
+        return self
+
+
 class Wire:
     """The engine side of one client: records each chunk in order, so the client's own chunk accounting runs as in
-    production."""
+    production. A streamed push lands as one chunk, decoded from its wire buffers once the client waits for it."""
 
     def __init__(self, fail_on_send: bool = False, retain: bool = True):
         self.chunks: list[list[tuple[str, torch.Tensor]]] = []
+        self.streamed: list[_StreamedRequest] = []
         self.opened = 0
         self.closed = 0
         self.fail_on_send = fail_on_send
@@ -100,7 +131,19 @@ class Wire:
         client._broadcast_chunk = self._send
         client._finish_engine_update = self._end
         client._lift_pause = lambda timeout, context: None
+        client._declare_streamed = self._declare_streamed
+        client.send_wire_buffer = self._send_wire_buffer
         return client
+
+    def _declare_streamed(self, entries):
+        self.streamed.append(_StreamedRequest(self, entries))
+        return [self.streamed[-1]]
+
+    def _send_wire_buffer(self, buffer, *, ready, index):
+        if self.fail_on_send:
+            raise ConnectionError("server died mid-stream")
+        self.streamed[-1].buffers.append(buffer.clone())
+        return None
 
     def _begin(self):
         self.opened += 1

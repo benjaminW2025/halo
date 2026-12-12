@@ -64,11 +64,21 @@ def broadcast_packed(
     if len(streams) != PACKED_NUM_BUFFERS:
         raise ValueError(f"streams must match PACKED_NUM_BUFFERS ({PACKED_NUM_BUFFERS}), got {len(streams)}")
     for index, buffer in enumerate(buffers):
-        stream = streams[index % PACKED_NUM_BUFFERS]
-        # A server death mid-sync raises here instead of hanging the broadcast.
-        bounded_stream_sync(stream, timeout_s=CHUNK_SYNC_TIMEOUT_S, what="packed weight broadcast", abort=group.abort)
-        with torch.cuda.stream(stream):
-            if ready is not None:
-                stream.wait_event(ready)
-            hold_for_stream(buffer, stream)
-            group.broadcast(buffer)
+        broadcast_buffer(buffer, group, streams[index % PACKED_NUM_BUFFERS], ready=ready)
+
+
+def broadcast_buffer(
+    buffer: torch.Tensor, group: PyNcclCommunicator, stream: torch.cuda.Stream, *, ready: torch.cuda.Event | None
+) -> torch.cuda.Event:
+    """Broadcast ``buffer`` as one NCCL op on ``stream`` once ``ready`` has passed, after the stream's previous
+    broadcast retired; returns the event the read retires on."""
+    # A server death mid-sync raises here instead of hanging the broadcast.
+    bounded_stream_sync(stream, timeout_s=CHUNK_SYNC_TIMEOUT_S, what="packed weight broadcast", abort=group.abort)
+    with torch.cuda.stream(stream):
+        if ready is not None:
+            stream.wait_event(ready)
+        hold_for_stream(buffer, stream)
+        group.broadcast(buffer)
+        read = torch.cuda.Event()
+        read.record(stream)
+    return read
