@@ -99,12 +99,12 @@ pinned host memory instead crosses PCIe twice before the NIC sees it: 19–24 GB
 staged on the device (8× B300 nodes over EFA; the vLLM rate measured on vLLM 0.26.0, the SGLang rate
 measured on SGLang 0.5.17).
 
-Past the first chunk, a chunk's send and the wait for its reply run on a thread beside the forwarding rank, which
-gathers and snapshots the next chunk while the engine loads this one (`UpdateStream.flush_chunk`). The next chunk is
-declared only once this one is answered, so every engine receives the chunks in order, and the forwarding rank holds
-one more chunk of snapshots. A failed chunk raises at the next flush or at the close, and every abort first waits out
-the chunk in flight. The first chunk is sent in turn, so a sync that failed before any chunk landed still replays after
-a reconnect.
+Every chunk's send and the wait for its reply run on a thread beside the forwarding rank, which gathers and
+snapshots the next chunk while the engine loads this one (`UpdateStream.flush_chunk`). The next chunk is declared only
+once this one is answered, so every engine receives the chunks in order, and the forwarding rank holds one more chunk
+of snapshots. A failed chunk raises at the next flush or at the close, and every abort first waits out the chunk in
+flight. The first chunk stays buffered until it is answered and goes back ahead of what followed it if it fails, so a
+sync that failed before any chunk landed still replays whole after a reconnect.
 
 The sync's expert gather delivers each layer to the forwarding rank alone, over the EP group's ring
 (`gather_cat_to_rank`: SUM-reduced byte windows, bit exact, one window on every other rank), so no other rank

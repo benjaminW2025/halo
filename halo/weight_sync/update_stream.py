@@ -102,10 +102,10 @@ class UpdateStream(ABC):
             self._snapshot_event.synchronize()
 
     def flush_chunk(self) -> None:
-        """Send what is buffered as one chunk into the open update; an incomplete co-load group stays buffered. Past
-        the first chunk the send runs beside the caller, who gathers the next chunk while the engine loads this one,
-        and its failure raises at the next flush or at the close. The next chunk is declared only once this one is
-        answered, so the engine receives the chunks in order."""
+        """Send what is buffered as one chunk into the open update; an incomplete co-load group stays buffered. The send
+        runs beside the caller, who gathers the next chunk while the engine loads this one, and its failure raises at
+        the next flush or at the close. The next chunk is declared only once this one is answered, so the engine
+        receives the chunks in order."""
         chunk, held = split_co_loaded(self._param_buffer, self._co_load_groups)
         if not chunk:
             return
@@ -113,12 +113,10 @@ class UpdateStream(ABC):
         self.complete_snapshots()
         self._open_update()
         self.await_sent_chunk()
-        if self._chunks_sent:
-            # A sync no longer replays once a chunk landed, so nothing waits on this one before the next is gathered.
-            self._sent_chunk = AsyncCall(lambda: self._transmit_chunk_on_its_device(chunk), name="weight-sync chunk")
-        else:
-            self._transmit_chunk(chunk)
-        # Dropped once on the wire or with the sender, as a replayable failed chunk is re-sent by the reconnect path.
+        # Until it is answered the first chunk is kept: a sync that fails before any chunk landed is replayed whole by
+        # the reconnect path, which re-sends what is buffered.
+        self._unanswered = None if self._chunks_sent else chunk
+        self._sent_chunk = AsyncCall(lambda: self._transmit_chunk_on_its_device(chunk), name="weight-sync chunk")
         self._param_buffer = held
         self._buffered_bytes = sum(snapshot.nbytes for _, snapshot in held)
 
@@ -126,12 +124,19 @@ class UpdateStream(ABC):
         """Wait for the chunk sent beside the caller and raise its failure; a chunk still running past its deadline
         leaves the engine unservable."""
         sending, self._sent_chunk = self._sent_chunk, None
+        unanswered, self._unanswered = self._unanswered, None
         if sending is None:
             return
         try:
             sending.wait(timeout=CHUNK_SYNC_TIMEOUT_S + _SENT_CHUNK_GRACE_S)
         except TimeoutError:
             self._mark_unusable()
+            raise
+        except BaseException:
+            if unanswered is not None and not self._chunks_sent:
+                # Nothing landed, so the sync can still replay: the first chunk goes back ahead of what followed it.
+                self._param_buffer = unanswered + self._param_buffer
+                self._buffered_bytes = sum(snapshot.nbytes for _, snapshot in self._param_buffer)
             raise
 
     def finish_weight_update(self) -> None:
@@ -161,6 +166,7 @@ class UpdateStream(ABC):
         # Non-zero means the engine is partly rewritten.
         self._chunks_sent = 0
         self._sent_chunk: AsyncCall | None = None
+        self._unanswered: list[tuple[str, torch.Tensor]] | None = None
         self._snapshot_event: torch.cuda.Event | None = None
 
     def _open_update(self) -> None:
