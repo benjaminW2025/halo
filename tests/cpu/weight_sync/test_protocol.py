@@ -15,6 +15,7 @@ import pytest
 import requests
 import torch
 import torch.distributed as dist
+import urllib3
 from torch.distributed.tensor import Shard, distribute_tensor, init_device_mesh
 
 from halo.trainers.grpo.rollout.engine_preflight import (
@@ -32,6 +33,7 @@ from halo.weight_sync.transport.nccl_library import ncclUniqueId
 from halo.weight_sync.transport.packed_broadcast import PACKED_BUFFER_BYTES, PACKED_NUM_BUFFERS
 from halo.weight_sync.transport.pynccl import PyNcclCommunicator, UniqueIdStore
 from halo.weight_sync.transport.rendezvous import RendezvousListener
+from tests.common import fake_engines
 from tests.common.fake_engines import FakeSGLangServer, FakeVLLMServer, fake_server_class
 from tests.common.ports import free_port
 from tests.common.weight_sync import offline_client, push
@@ -213,7 +215,7 @@ def test_failed_start_weight_update_is_closed(server, client, monkeypatch):
 
 def test_start_weight_update_read_timeout_is_closed(server, client, monkeypatch):
     monkeypatch.setattr(wsc, "broadcast_packed", _no_op_producer)
-    real_request = requests.request
+    real_request = client._single_shot.request
 
     def timing_out_request(method, url, *args, **kwargs):
         if url.endswith("/start_weight_update"):
@@ -221,7 +223,7 @@ def test_start_weight_update_read_timeout_is_closed(server, client, monkeypatch)
             raise requests.exceptions.ReadTimeout("simulated lost reply")
         return real_request(method, url, *args, **kwargs)
 
-    monkeypatch.setattr(requests, "request", timing_out_request)
+    monkeypatch.setattr(client._single_shot, "request", timing_out_request)
 
     with pytest.raises(requests.exceptions.ReadTimeout):
         push(client, [("w", torch.zeros(4, dtype=torch.bfloat16))])
@@ -319,6 +321,29 @@ def test_past_the_first_chunk_the_send_runs_beside_the_caller(server, client, mo
     declared = [body["update_info"]["names"] for path, body in server.posted if path == "/update_weights"]
     assert declared == [["a"], ["b"], ["c"], ["d"]]
     assert server.paused is False and server.update_open is False
+
+
+def test_single_shot_calls_share_a_connection_within_an_update_and_drop_it_after(server, client, monkeypatch):
+    """Each chunk declare reused one connection instead of opening its own; idle past the resume, the connection could
+    meet the server's keep-alive close, so it is dropped there."""
+    monkeypatch.setattr(wsc, "broadcast_packed", _no_op_producer)
+    monkeypatch.setattr("halo.weight_sync.clients.base.WEIGHT_SYNC_CHUNK_BYTES", 512)
+    # vLLM's server keeps connections alive; the fake's HTTP/1.0 default closes each one.
+    monkeypatch.setattr(fake_engines._Handler, "protocol_version", "HTTP/1.1")
+    opened = []
+    real_new_conn = urllib3.connection.HTTPConnection._new_conn
+
+    def counting_new_conn(self):
+        opened.append(self.host)
+        return real_new_conn(self)
+
+    monkeypatch.setattr(urllib3.connection.HTTPConnection, "_new_conn", counting_new_conn)
+    push(client, [(name, torch.zeros(512, dtype=torch.bfloat16)) for name in "abcd"])
+
+    assert server.count("POST /update_weights") == 4
+    assert len(opened) <= 3, f"{len(opened)} connections for one update: the declares did not share one"
+    pools = client._single_shot.get_adapter(server.url).poolmanager.pools
+    assert len(pools) == 0, "the update's connection outlived the resume"
 
 
 def test_an_abort_waits_out_the_chunk_in_flight_before_leaving_the_engine_paused(server, client, monkeypatch):

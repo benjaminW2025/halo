@@ -246,6 +246,9 @@ class WeightSyncClientBase(UpdateStream, ABC):
         adapter = HTTPAdapter(max_retries=retry_policy)
         self._session.mount("http://", adapter)
         self._session.mount("https://", adapter)
+        # The single-shot calls, never retried as ``requests.request`` never retries, on one connection an update's
+        # chunk declares reuse instead of opening their own.
+        self._single_shot = requests.Session()
 
         parsed = urlparse(base_url)
         if not parsed.hostname:
@@ -381,10 +384,8 @@ class WeightSyncClientBase(UpdateStream, ABC):
         retrying session; a blocking engine RPC must not, since a retry queues a second collective call."""
         url = f"{self.base_url}{path}"
         try:
-            if retry:
-                resp = self._session.request(method, url, timeout=timeout, **kwargs)
-            else:
-                resp = requests.request(method, url, timeout=timeout, **kwargs)
+            session = self._session if retry else self._single_shot
+            resp = session.request(method, url, timeout=timeout, **kwargs)
         except requests.exceptions.ConnectionError as e:
             # A body that stalls after the headers surfaces as a ConnectionError wrapping urllib3's read timeout,
             # which no bounded wait would name as an expiry.
@@ -708,6 +709,7 @@ class WeightSyncClientBase(UpdateStream, ABC):
 
     def close_http_session(self) -> None:
         self._session.close()
+        self._single_shot.close()
 
     def _served_model_cards(self) -> list[dict]:
         return list(self.request("GET", "/v1/models", retry=True, timeout=HTTP_PROBE_TIMEOUT_S).json().get("data", []))
@@ -897,6 +899,8 @@ class WeightSyncClientBase(UpdateStream, ABC):
 
     def resume_engine(self) -> None:
         self._lift_pause(CLEANUP_TIMEOUT_S, context="after sync")
+        # Idle until the next sync, past the server's keep-alive, where a reused connection could meet the close.
+        self._single_shot.close()
 
     def require_resumed(self) -> None:
         """A good push still counts for nothing if the pause stays: every rollout would wait out its request timeouts and
