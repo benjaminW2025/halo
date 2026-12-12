@@ -115,10 +115,11 @@ the pool keeps the names, dtypes and shapes the last complete push sent, in orde
 next arrives, which a request of one chunk never uses; one request also spares the round trip of every chunk after the
 first. The trainer copies each tensor, as it arrives, into its place in one of two rolling wire buffers cut where the
 receiver cuts, and broadcasts a buffer once it is full; a buffer is refilled only after its last broadcast retired, so
-the forwarding rank holds two buffers and no snapshots. A tensor that differs from the manifest raises before it is
-copied: on the first tensor nothing was declared and the next push records its tensors again, past it every server
-waits in its receive and is left paused, as after a failed chunk. A push that ends short of the manifest raises at the
-close. SGLang has no such receiver, so its pushes stay chunked.
+the forwarding rank holds two buffers and no snapshots. A bank the hub layout builds, gpt-oss's interleaved gate/up, is
+built straight into its place on the wire (`wire_slot`), with no copy after it. A tensor that differs from the manifest
+raises before it is copied: on the first tensor nothing was declared and the next push records its tensors again, past
+it every server waits in its receive and is left paused, as after a failed chunk. A push that ends short of the
+manifest raises at the close. SGLang has no such receiver, so its pushes stay chunked.
 
 The sync's expert gather delivers each layer to the forwarding rank alone, over the EP group's ring
 (`gather_cat_to_rank`: SUM-reduced byte windows, bit exact, one window on every other rank), so no other rank assembles

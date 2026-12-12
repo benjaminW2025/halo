@@ -206,6 +206,9 @@ class RecordingSender:
     def open_update_ahead(self) -> None:
         pass
 
+    def wire_slot(self, name, shape, dtype) -> None:
+        return None
+
     def update_named_param(self, name: str, data: torch.Tensor, *, owned: bool = False) -> None:
         value = data.detach().clone() if self.keep_values else None
         self.params.append(ForwardedParam(name, tuple(data.shape), isinstance(data, DTensor), value))

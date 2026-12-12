@@ -43,6 +43,9 @@ class _RecordingClient:
     def open_update_ahead(self) -> None:
         pass
 
+    def wire_slot(self, name, shape, dtype) -> None:
+        return None
+
     def update_named_param(self, name: str, weights: torch.Tensor, *, owned: bool = False) -> None:
         self.sent.append((name, weights))
 

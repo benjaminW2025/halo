@@ -55,6 +55,9 @@ class _FakeClient:
     def open_update_ahead(self) -> None:
         pass
 
+    def wire_slot(self, name, shape, dtype) -> None:
+        return None
+
     def update_named_param(self, name: str, weights: torch.Tensor, *, owned: bool = False) -> None:
         self.sent.append(name)
         if self._fail_send_at and len(self.sent) == self._fail_send_at:

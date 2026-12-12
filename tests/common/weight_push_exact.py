@@ -318,6 +318,10 @@ class _RoundSender:
     def open_update_ahead(self) -> None:
         self._client.open_update_ahead()
 
+    def wire_slot(self, name: str, shape: torch.Size, dtype: torch.dtype) -> torch.Tensor | None:
+        # A scaled round sends its own copy after the bank was built here, which the push then copies over it.
+        return self._client.wire_slot(name, shape, dtype)
+
     def update_named_param(self, name: str, weights: torch.Tensor, *, owned: bool = False) -> None:
         pushed = weights
         if self._leave_out and name.endswith(self._leave_out):
