@@ -39,7 +39,7 @@ def hold_for_stream(tensor: torch.Tensor, stream: torch.cuda.Stream) -> None:
 def pack_tensors(tensors: Sequence[torch.Tensor], buffer_size_bytes: int = PACKED_BUFFER_BYTES) -> list[torch.Tensor]:
     """``tensors`` concatenated as bytes on the current stream, into buffers that each close once past
     ``buffer_size_bytes``. ``buffer_size_bytes`` and :data:`PACKED_NUM_BUFFERS` are wire parameters the consumer
-    unpacks with."""
+    unpacks with. A buffer of one contiguous tensor is that tensor's bytes, not a copy of them."""
     groups: list[list[torch.Tensor]] = [[]]
     size = 0
     for tensor in tensors:
@@ -49,7 +49,7 @@ def pack_tensors(tensors: Sequence[torch.Tensor], buffer_size_bytes: int = PACKE
         if size > buffer_size_bytes:
             groups.append([])
             size = 0
-    return [torch.cat(group, dim=0) for group in groups if group]
+    return [group[0] if len(group) == 1 else torch.cat(group, dim=0) for group in groups if group]
 
 
 def broadcast_packed(

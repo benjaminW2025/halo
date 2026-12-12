@@ -3,6 +3,7 @@ and the dense shards, and the forwarding rank streams them under hub names, PEFT
 
 from __future__ import annotations
 
+import itertools
 import logging
 from collections import deque
 from collections.abc import Iterable, Iterator
@@ -41,7 +42,7 @@ from halo.models.moe.family_specs import find_moe_family_spec, moe_family_spelli
 from halo.models.peft_adapters import LoraFolds, adapted_tied_embeddings, lora_fold_targets
 from halo.runtime.collectives import collective_side_stream
 from halo.runtime.consensus import DeferredRankFailure, barrier_on_exit
-from halo.runtime.dtensor import gather_full_tensor_batch, materialize_dtensor
+from halo.runtime.dtensor import gather_full_tensor_batch, materialize_dtensor, to_local
 from halo.runtime.ranks import is_global_main_process
 from halo.weight_sync.chunking import WEIGHT_SYNC_CHUNK_BYTES
 from halo.weight_sync.registry import resolve_weight_sync_client
@@ -424,6 +425,12 @@ class _HubForwarder:
         self._model = base_transformers_model(model)
         self._conversions = export_conversions(self._model)
         self._renamings, self._converters = reversed_export_transforms(self._conversions)
+        # Storage of every live weight and buffer: a tensor on none of it was made for this push (a gather, a fold, a
+        # hub conversion), so the client takes it as is instead of snapshotting a copy.
+        self._live_storage = {
+            to_local(tensor).untyped_storage().data_ptr()
+            for tensor in itertools.chain(model.parameters(), model.buffers())
+        }
 
     def send(self, name: str, tensor: torch.Tensor, *, bounded: bool = True) -> None:
         """``bounded=False`` for a tensor the caller keeps alive and flushes itself, whose hold adds no bytes."""
@@ -473,11 +480,14 @@ class _HubForwarder:
     def _emit(self, hub_name: str, tensor: torch.Tensor) -> None:
         """Under block-FP8 rollouts a selected weight goes out as the fp8 values and scales the server stores."""
         if self._fp8_plan is None:
-            self._client.update_named_param(hub_name, tensor)
+            self._client.update_named_param(hub_name, tensor, owned=self._is_owned(tensor))
             return
         for sent_name, sent in self._fp8_plan.expand(hub_name, tensor):
-            # A tensor the plan made is nobody else's; one it passed through still aliases the live weight.
-            self._client.update_named_param(sent_name, sent, owned=sent is not tensor)
+            # A tensor the plan made is nobody else's; one it passed through is checked like any other.
+            self._client.update_named_param(sent_name, sent, owned=sent is not tensor or self._is_owned(sent))
+
+    def _is_owned(self, tensor: torch.Tensor) -> bool:
+        return tensor.untyped_storage().data_ptr() not in self._live_storage
 
 
 def _send_ep_expert_weights(

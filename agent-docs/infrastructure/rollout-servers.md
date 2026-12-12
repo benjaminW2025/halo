@@ -132,6 +132,9 @@ vLLM stages a whole chunk before broadcasting it, so a single server also holds 
 from that one read-only buffer, in `per_server` and `single_group` alike, so the figure does not grow with the number
 of servers (`halo/weight_sync/staging.py`). A family whose hub split is a reverse converter (Step-3.7) also holds the
 split copies beside the layer.
+A tensor the push made itself (a gathered expert layer, a hub conversion, a batched dense gather, a fold) is buffered
+without a snapshot, as only a tensor on a live weight's storage can change before it is sent, and vLLM's packed buffer of
+a single tensor is that tensor's bytes; the snapshot and the packed copy above apply to the rest.
 
 With several servers (`rollout_server_configs`) one snapshot per parameter is shared and released once every
 server has it. Under `per_server` each chunk goes to every server on concurrent threads over a group of its own. The
