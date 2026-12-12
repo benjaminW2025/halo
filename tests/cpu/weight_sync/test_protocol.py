@@ -364,8 +364,11 @@ def test_big_tensors_ride_alone_so_the_half_full_ones_pair_up(server, client, mo
     gate_up sends every down in a half-empty chunk; riding the gate_up alone lets two downs share one."""
     monkeypatch.setattr(wsc, "broadcast_packed", _no_op_producer)
     monkeypatch.setattr("halo.weight_sync.clients.base.WEIGHT_SYNC_CHUNK_BYTES", 1024)
-    banks = [(f"{kind}{layer}", torch.zeros(500 if kind == "G" else 250, dtype=torch.bfloat16))
-             for layer in (1, 2, 3) for kind in ("G", "D")]
+    banks = [
+        (f"{kind}{layer}", torch.zeros(500 if kind == "G" else 250, dtype=torch.bfloat16))
+        for layer in (1, 2, 3)
+        for kind in ("G", "D")
+    ]
     push(client, banks)
 
     declared = [body["update_info"]["names"] for path, body in server.posted if path == "/update_weights"]
