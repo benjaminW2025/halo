@@ -143,6 +143,12 @@ class WeightSyncPool:
                 if config["url"] in restarted:
                     self._reconnect(index, peer_gone=True)
 
+    def open_update_ahead(self) -> None:
+        """Start every server's quiesce and update open beside the first gather (each client's own)."""
+        if self._initialized:
+            for client in self._clients:
+                client.open_update_ahead()
+
     def update_named_param(self, name: str, weights: torch.Tensor, *, owned: bool = False) -> None:
         """Buffer one shared snapshot in every client, sending the pending chunk to every server first when it would
         overflow, as a snapshot may go only once every server sent it."""

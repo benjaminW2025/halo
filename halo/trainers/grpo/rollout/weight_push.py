@@ -57,6 +57,8 @@ class WeightSyncSender(Protocol):
 
     def scope_co_load_groups(self, module_names: Iterable[str]) -> None: ...
 
+    def open_update_ahead(self) -> None: ...
+
     def update_named_param(self, name: str, weights: torch.Tensor, *, owned: bool = False) -> None: ...
 
     def finish_weight_update(self) -> None: ...
@@ -654,6 +656,8 @@ def sync_weights_to_client(
         flush.run(_reject_missing_client)
     if sender is not None:
         sender.scope_co_load_groups(name for name, _ in model.named_modules())
+        # The engine quiesces while the first layer gathers, instead of after its chunk is built.
+        sender.open_update_ahead()
     try:
         gather_and_send_weights(model, sender, fold_adapters=fold_adapters, precision=precision)
     except BaseException:

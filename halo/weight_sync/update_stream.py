@@ -136,6 +136,7 @@ class UpdateStream(ABC):
 
     def finish_weight_update(self) -> None:
         """Send the tail chunk, close the update and resume the engine(s); no-op if nothing was buffered."""
+        self._await_opening()
         if not self._param_buffer and not self._update_open:
             return
         self.await_sent_chunk()
@@ -161,11 +162,29 @@ class UpdateStream(ABC):
         # Non-zero means the engine is partly rewritten.
         self._chunks_sent = 0
         self._sent_chunk: AsyncCall | None = None
+        self._opening: AsyncCall | None = None
         self._snapshot_event: torch.cuda.Event | None = None
 
+    def open_update_ahead(self) -> None:
+        """Start quiescing the engine(s) and opening the update beside the caller's first gather; the first chunk, the
+        close or an abort waits for it. A sync already open, opening or refused is left to the first chunk."""
+        if self._update_open or self._opening is not None or self._unusable_reason is not None:
+            return
+        self._opening = AsyncCall(self._open_update_now, name="weight-update open")
+
+    def _await_opening(self) -> None:
+        """Wait for :meth:`open_update_ahead`'s open and raise its failure."""
+        opening, self._opening = self._opening, None
+        if opening is not None:
+            opening.wait(timeout=CHUNK_SYNC_TIMEOUT_S)
+
     def _open_update(self) -> None:
+        self._await_opening()
         if self._update_open:
             return
+        self._open_update_now()
+
+    def _open_update_now(self) -> None:
         if self._unusable_reason is not None:
             raise RuntimeError(self._unusable_reason)
         # Before the engine is touched, so a failure to open leaves the sync replayable.
@@ -173,13 +192,14 @@ class UpdateStream(ABC):
         self._start_engine_update()
         self._update_open = True
 
-    def settle_sent_chunk(self) -> None:
-        """Wait out the chunk sent beside the caller before an abort touches the update; never raises, as the caller
-        is already failing."""
-        try:
-            self.await_sent_chunk()
-        except Exception as e:
-            logger.warning(f"The weight-sync chunk in flight failed too: {e}")
+    def settle_background_calls(self) -> None:
+        """Wait out the open and the chunk running beside the caller before an abort touches the update; never raises,
+        as the caller is already failing."""
+        for settle, what in ((self._await_opening, "update open"), (self.await_sent_chunk, "chunk in flight")):
+            try:
+                settle()
+            except Exception as e:
+                logger.warning(f"The weight-sync {what} failed too: {e}")
 
     def _transmit_chunk_on_its_device(self, chunk: list[tuple[str, torch.Tensor]]) -> None:
         """:meth:`_transmit_chunk` from the sender thread, on the device the snapshots sit on."""
