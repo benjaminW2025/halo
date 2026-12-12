@@ -296,13 +296,14 @@ def _wait_for_count(server, entry: str, count: int) -> None:
         time.sleep(0.01)
 
 
-def test_past_the_first_chunk_the_send_runs_beside_the_caller(server, client, monkeypatch):
+def test_a_chunk_is_sent_beside_the_caller_and_declared_in_order(server, client, monkeypatch):
     """The trainer gathers the next chunk while the engine loads this one, and only the next declare waits for this
     reply, so the engine receives the chunks in order."""
     monkeypatch.setattr(wsc, "broadcast_packed", _no_op_producer)
     monkeypatch.setattr("halo.weight_sync.clients.base.WEIGHT_SYNC_CHUNK_BYTES", 512)
-    for name in ("a", "b"):  # 1 KiB each: the second sends the first chunk, which waits for its reply
+    for name in ("a", "b"):  # 1 KiB each: the second sends the first chunk
         client.update_named_param(name, torch.zeros(512, dtype=torch.bfloat16))
+    client.await_sent_chunk()  # answered before the hold, so only the next chunk is held
     server.hold.add("/update_weights")
 
     handed_off = _run_bounded(lambda: client.update_named_param("c", torch.zeros(512, dtype=torch.bfloat16)))
@@ -562,9 +563,11 @@ def test_an_abort_before_any_chunk_still_closes_and_resumes_the_server(server, c
     server.status["/update_weights"] = 500
 
     client.update_named_param("a", torch.zeros(512, dtype=torch.bfloat16))
+    client.update_named_param("b", torch.zeros(512, dtype=torch.bfloat16))  # hands the first chunk to the sender
     with pytest.raises(requests.exceptions.HTTPError, match="500"):
-        client.update_named_param("b", torch.zeros(512, dtype=torch.bfloat16))
+        client.await_sent_chunk()
     assert client._chunks_sent == 0 and client.can_replay_sync, "the first chunk landed — wrong scenario"
+    assert [name for name, _ in client._param_buffer] == ["a", "b"], "a reconnect could not replay the first chunk"
 
     client.abort_weight_update()
 
@@ -1141,9 +1144,10 @@ def test_a_communicator_aborted_mid_update_keeps_the_engine_out_of_the_next_broa
 def test_a_misplaced_snapshot_keeps_the_engine_out_of_the_broadcast(server, client):
     client._transport.device = torch.device("meta")
     client.update_named_param("w", torch.zeros(4, dtype=torch.bfloat16))
+    client.flush_chunk()
 
     with pytest.raises(RuntimeError, match="not on the sync device"):
-        client.flush_chunk()
+        client.await_sent_chunk()
 
     assert server.count("POST /update_weights") == 0
 
