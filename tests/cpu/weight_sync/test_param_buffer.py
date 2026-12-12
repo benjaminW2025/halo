@@ -104,11 +104,12 @@ def test_the_snapshot_is_taken_after_the_flush():
     assert torch.equal(snapshot, torch.full((1024,), 2.0)), "the snapshot was taken before the flush ran"
 
 
-def test_snapshot_residency_never_exceeds_one_chunk(monkeypatch):
-    """Counted through weak references, so a snapshot the client still holds anywhere is counted. The engine side
-    copies what it receives and keeps no reference (``retain=False``), as a real one does."""
+def test_snapshot_residency_never_exceeds_the_chunk_in_flight_and_the_next(monkeypatch):
+    """Counted through weak references, so a snapshot the client still holds anywhere is counted. The chunk in flight
+    is held until the next flush collects its reply, beside the one being gathered. The engine side copies what it
+    receives and keeps no reference (``retain=False``), as a real one does."""
     monkeypatch.setattr("halo.weight_sync.clients.base.WEIGHT_SYNC_CHUNK_BYTES", 4096)
-    param_bytes, num_params, budget = 512, 10, 4096
+    param_bytes, num_params, budget = 512, 40, 4096
     client = _bare_client(Wire(retain=False))
     refs: list[weakref.ref] = []
     peak = 0
@@ -119,9 +120,9 @@ def test_snapshot_residency_never_exceeds_one_chunk(monkeypatch):
             refs.append(weakref.ref(client._param_buffer[-1][1]))
         peak = max(peak, _live(refs))
 
-    assert peak * param_bytes <= budget + param_bytes, (
+    assert peak * param_bytes <= 2 * budget + param_bytes, (
         f"{peak} snapshots alive at once ({peak * param_bytes} B) — the streamed sync must not "
-        f"hold more than one chunk ({budget} B) plus the tensor that crossed the budget"
+        f"hold more than the chunk in flight and the next ({2 * budget} B) plus the tensor that crossed the budget"
     )
     assert peak < num_params, "every param stayed resident: the chunk flush never ran"
 

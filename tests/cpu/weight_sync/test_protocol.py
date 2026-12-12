@@ -267,10 +267,11 @@ def test_a_mid_stream_abort_leaves_the_engine_paused_and_refuses_the_next_sync(s
 
     for name in ("a", "b"):  # 1 KiB each: the second crosses the budget, so the first chunk goes out
         client.update_named_param(name, torch.zeros(512, dtype=torch.bfloat16))
+    client.await_sent_chunk()
     assert client._chunks_sent == 1 and server.update_open, "nothing was streamed — the test is vacuous"
 
     server.status["/update_weights"] = 500
-    # Past the first chunk the send runs beside the caller, so its failure raises at the close.
+    # The send runs beside the caller, so its failure raises at the close.
     client.update_named_param("c", torch.zeros(512, dtype=torch.bfloat16))
     with pytest.raises(requests.exceptions.HTTPError, match="500"):
         client.finish_weight_update()
@@ -456,6 +457,7 @@ def test_a_failed_tail_chunk_after_a_streamed_one_is_not_resumed(server, client,
 
     for name in ("a", "b"):
         client.update_named_param(name, torch.zeros(512, dtype=torch.bfloat16))
+    client.await_sent_chunk()
     assert client._chunks_sent == 1, "nothing was streamed before the tail — the test is vacuous"
 
     server.status["/update_weights"] = 500
@@ -518,6 +520,7 @@ def test_a_dropped_tail_after_a_streamed_chunk_is_not_resumed(server, client, mo
 
     for name in ("a", "b"):
         client.update_named_param(name, torch.zeros(512, dtype=torch.bfloat16))
+    client.await_sent_chunk()
     assert client._chunks_sent == 1, "nothing was streamed before the tail — the test is vacuous"
 
     def sticky_cuda_error(self):
@@ -1043,10 +1046,11 @@ def test_a_communicator_aborted_mid_update_keeps_the_engine_out_of_the_next_broa
     monkeypatch.setattr(wsc, "broadcast_packed", _no_op_producer)
     client.update_named_param("a", torch.zeros(4, dtype=torch.bfloat16))
     client.flush_chunk()
+    client.await_sent_chunk()
     assert server.count("POST /update_weights") == 1
     client._transport.aborted = True
     client.update_named_param("b", torch.zeros(4, dtype=torch.bfloat16))
-    # Past the first chunk the sender refuses it, before its declare, and the wait for it raises.
+    # The sender refuses it before its declare, and the wait for it raises.
     client.flush_chunk()
 
     with pytest.raises(RuntimeError, match="aborted"):
