@@ -49,7 +49,7 @@ class _RecordingSender:
     def __init__(self):
         self.sent: list[tuple[str, torch.Tensor]] = []
 
-    def update_named_param(self, name: str, weights: torch.Tensor) -> None:
+    def update_named_param(self, name: str, weights: torch.Tensor, *, owned: bool = False) -> None:
         self.sent.append((name, weights.clone()))
 
     def finish_weight_update(self) -> None:  # pragma: no cover - the caller flushes, not the gather

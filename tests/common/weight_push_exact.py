@@ -319,7 +319,8 @@ class _RoundSender:
     def open_update_ahead(self) -> None:
         self._client.open_update_ahead()
 
-    def update_named_param(self, name: str, weights: torch.Tensor) -> None:
+    def update_named_param(self, name: str, weights: torch.Tensor, *, owned: bool = False) -> None:
+        pushed = weights
         if self._leave_out and name.endswith(self._leave_out):
             return
         if _name_pattern(name) in self._leave_out_patterns:
@@ -338,7 +339,8 @@ class _RoundSender:
         self.patterns[pattern] = self.patterns.get(pattern, False) or bool(weights.any())
         if pattern == self._scale_pattern:
             weights = weights * _CONTROL_SCALE
-        self._client.update_named_param(name, weights)
+        # A scaled tensor is this round's own copy; the pushed one keeps the push's word on it.
+        self._client.update_named_param(name, weights, owned=owned and weights is pushed)
 
     def finish_weight_update(self) -> None:
         self._client.finish_weight_update()

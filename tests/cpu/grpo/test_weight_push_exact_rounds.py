@@ -59,7 +59,7 @@ class _Engine:
     def abort_weight_update(self) -> None:
         pass
 
-    def update_named_param(self, name: str, weights: torch.Tensor) -> None:
+    def update_named_param(self, name: str, weights: torch.Tensor, *, owned: bool = False) -> None:
         if self._drop is None or not name.endswith(self._drop):
             self._incoming[name] = weights.detach().clone()
 
@@ -153,7 +153,7 @@ def test_a_push_that_changes_a_weight_fails(run_row, monkeypatch):
     """A server launched from other weights moves on the first push, which is what the row exists to catch."""
     update = _Engine.update_named_param
 
-    def nudged(self, name, weights):
+    def nudged(self, name, weights, *, owned=False):
         update(self, name, weights + 0.5 if name.endswith("lm_head.weight") else weights)
 
     monkeypatch.setattr(_Engine, "update_named_param", nudged)
@@ -193,7 +193,7 @@ def test_a_push_that_misses_the_real_step_fails(run_row, monkeypatch):
 
     update = _Engine.update_named_param
 
-    def deaf_after_the_step(self, name, weights):
+    def deaf_after_the_step(self, name, weights, *, owned=False):
         if not stepped:
             update(self, name, weights)
 
@@ -280,7 +280,7 @@ def test_a_zero_tensor_and_a_declared_drop_are_no_reach_rounds():
 def test_the_control_never_lands_in_a_tower_no_text_row_reaches():
     """A scaled vision tensor leaves text log-probs exactly where they were, and the control then reads as a failure."""
     sent: dict[str, torch.Tensor] = {}
-    client = SimpleNamespace(update_named_param=lambda name, weights: sent.__setitem__(name, weights))
+    client = SimpleNamespace(update_named_param=lambda name, weights, *, owned=False: sent.__setitem__(name, weights))
     sender = weight_push_exact._RoundSender(client, scale=True)
     weight = torch.ones(2, 2)
 

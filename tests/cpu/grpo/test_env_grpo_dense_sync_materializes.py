@@ -43,7 +43,7 @@ class _RecordingClient:
     def open_update_ahead(self) -> None:
         pass
 
-    def update_named_param(self, name: str, weights: torch.Tensor) -> None:
+    def update_named_param(self, name: str, weights: torch.Tensor, *, owned: bool = False) -> None:
         self.sent.append((name, weights))
 
     def finish_weight_update(self) -> None:
