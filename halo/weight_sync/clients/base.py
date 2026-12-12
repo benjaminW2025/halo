@@ -27,6 +27,7 @@ from halo.weight_sync.chunking import (
 )
 from halo.weight_sync.clients.server_calls import AsyncCall, announced_wait, wait_announced, wait_for_calls
 from halo.weight_sync.staging import ChunkStager, StagedChunk
+from halo.weight_sync.streamed_push import DeclaredPushes
 from halo.weight_sync.transport.bounded_waits import CHUNK_SYNC_TIMEOUT_S
 from halo.weight_sync.transport.rendezvous import RendezvousListener, open_group_rendezvous
 from halo.weight_sync.update_stream import UpdateStream
@@ -247,6 +248,8 @@ class WeightSyncClientBase(UpdateStream, ABC):
         retry_policy: Retry = _DEFAULT_RETRY,
     ):
         super().__init__()
+        # The pushes this client sends on its own; a pool keeps its clients' and streams through them.
+        self._pushes = DeclaredPushes()
         self._session = requests.Session()
         adapter = HTTPAdapter(max_retries=retry_policy)
         self._session.mount("http://", adapter)
@@ -658,7 +661,10 @@ class WeightSyncClientBase(UpdateStream, ABC):
     def update_named_param(self, name: str, weights: torch.Tensor, *, owned: bool = False):
         """Buffer a snapshot of one gathered param, sending the pending chunk first when it would overflow, or the
         param alone when it rides alone (:func:`rides_alone`); ``owned`` marks a tensor made for this push, which needs
-        no copy."""
+        no copy. A push declared ahead from the last one's tensors streams ``weights`` instead
+        (:class:`DeclaredPushes`)."""
+        if self._pushes.send(name, weights, self.sync_device or weights.device, (self,)):
+            return
         alone = rides_alone(self._buffered_bytes, weights.nbytes, WEIGHT_SYNC_CHUNK_BYTES)
         snapshot = snapshot_to_sync_device(
             name,
@@ -674,9 +680,20 @@ class WeightSyncClientBase(UpdateStream, ABC):
         else:
             self.buffer_param(name, snapshot)
 
+    @property
+    def streams_next_push(self) -> bool:
+        """Whether the next push is declared ahead, from the last one's tensors, should it start with the same."""
+        return self._pushes.streams_next_push
+
+    def finish_weight_update(self) -> None:
+        self._pushes.require_complete()
+        super().finish_weight_update()
+        self._pushes.complete(keep=self.STREAMS_DECLARED_PUSH)
+
     def abort_weight_update(self):
         """Close an update the sync opened but cannot finish and drop the buffer; never raises. Once a chunk went
         out there is no state to return to, so the engine stays paused (:meth:`_mark_unusable`)."""
+        self._pushes.reset()
         self.settle_background_calls()
         self.drain_param_buffer()
         self.release_chunk_staging()

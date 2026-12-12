@@ -7,6 +7,7 @@ from collections.abc import Sequence
 
 import torch
 
+from halo.env import weight_sync_streamed_push
 from halo.weight_sync.chunking import ManifestEntry, plan_wire_buffers, validate_pushed_param
 from halo.weight_sync.transport.packed_broadcast import PACKED_BUFFER_BYTES, PACKED_NUM_BUFFERS
 from halo.weight_sync.update_stream import UpdateStream
@@ -99,3 +100,49 @@ class StreamedPush:
             for stream in self._streams
             if (read := stream.send_streamed_buffer(wire, ready=ready, index=buffer)) is not None
         ]
+
+
+class DeclaredPushes:
+    """A sender's pushes: each that starts with the first tensor of the last complete one is declared ahead from it
+    and streamed (:class:`StreamedPush`); any other goes chunked and records its tensors for the next."""
+
+    def __init__(self) -> None:
+        self._manifest: list[ManifestEntry] | None = None
+        self._recording: list[ManifestEntry] = []
+        self._streamed: StreamedPush | None = None
+
+    @property
+    def streams_next_push(self) -> bool:
+        """Whether the next push is declared ahead, should it start with the last one's first tensor."""
+        return self._manifest is not None and weight_sync_streamed_push()
+
+    def send(self, name: str, weights: torch.Tensor, device: torch.device, streams: Sequence[UpdateStream]) -> bool:
+        """Stream ``weights`` into ``streams`` when this push is declared ahead and return True; else record it for the
+        next push and return False, the caller sending it chunked."""
+        if self._streamed is None and not self._recording and self.streams_next_push:
+            # A push that starts off the manifest goes chunked and records its own, as nothing is declared yet.
+            if self._manifest[0] == ManifestEntry.of(name, weights):
+                self._streamed = StreamedPush(self._manifest, device, streams)
+            else:
+                self._manifest = None
+        if self._streamed is not None:
+            self._streamed.add(name, weights)
+            return True
+        self._recording.append(ManifestEntry.of(name, weights))
+        return False
+
+    def require_complete(self) -> None:
+        """Raise unless a streamed push sent every declared tensor; before the close."""
+        if self._streamed is not None:
+            self._streamed.require_complete()
+
+    def complete(self, *, keep: bool) -> None:
+        """End a push that closed: a chunked one's tensors become the manifest when ``keep``."""
+        recorded = self._recording
+        self._recording, self._streamed = [], None
+        if recorded and keep:
+            self._manifest = recorded
+
+    def reset(self) -> None:
+        """Forget every push after a failed one, which may have sent tensors its manifest did not hold."""
+        self._manifest, self._recording, self._streamed = None, [], None

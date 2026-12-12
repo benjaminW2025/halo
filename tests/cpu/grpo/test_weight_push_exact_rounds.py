@@ -31,6 +31,8 @@ class _Engine:
     its weight alone, SGLang copies what it is sent. Its score moves with every tensor it holds."""
 
     DROPPED_BALANCING_BIAS_MODEL_TYPES: frozenset[str] = frozenset()
+    STREAMS_DECLARED_PUSH = False
+    streams_next_push = False
 
     def __init__(self, held: dict[str, torch.Tensor], backend: str, drop_from_push: str | None = None):
         self.held = {name: tensor.clone() for name, tensor in held.items()}
@@ -118,7 +120,7 @@ def _row_runner(monkeypatch):
         backend: str, drop_from_push: str | None = None, reach: bool = False, reach_leave_out: str | None = None
     ) -> dict[str, bool]:
         engine = _Engine(as_served, backend, drop_from_push)
-        monkeypatch.setattr(weight_push_exact, "_connect", lambda backend, port, device: (engine, engine))
+        monkeypatch.setattr(weight_push_exact, "_connect", lambda backend, port, device: engine)
         row = argparse.Namespace(
             family="bailing_moe", backend=backend, ep_size=1, tp_size=1, reach=reach, reach_leave_out=reach_leave_out
         )

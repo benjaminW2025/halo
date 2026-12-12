@@ -31,7 +31,6 @@ from halo.models.moe.balancing import is_balancing_state_key
 from halo.optimizers.adamw_bf16 import AdamWBF16
 from halo.runtime.collectives import broadcast_from_rank0
 from halo.trainers.grpo.rollout.weight_push import reject_unsyncable_model, sync_weights_to_client
-from halo.weight_sync.pool import WeightSyncPool
 from halo.weight_sync.registry import resolve_weight_sync_client, rollout_backends
 from tests.common.harness import Ctx
 from tests.common.models import (
@@ -360,17 +359,14 @@ def _reach_patterns(forwarded: dict[str, bool], client, model_types: set[str]) -
     )
 
 
-def _connect(backend: str, group_port: int, device) -> tuple[WeightSyncPool, object]:
-    """The pool a row pushes through, as a trainer's is (a vLLM pool declares every push after the first ahead), and
-    the client that scores on its server."""
-    pool = WeightSyncPool(
-        server_configs=[{"url": _server_url(backend), "group_port": group_port}],
-        connection_timeout=600,
-        client_cls=resolve_weight_sync_client(backend),
-        base_group_port=group_port,
+def _connect(backend: str, group_port: int, device):
+    """The client a row pushes through and scores on, as online GRPO's is (vLLM's declares every push after the first
+    ahead)."""
+    client = resolve_weight_sync_client(backend)(
+        base_url=_server_url(backend), group_port=group_port, connection_timeout=600
     )
-    pool.init_communicator(device=device)
-    return pool, pool.scoring_client
+    client.init_communicator(device=device)
+    return client
 
 
 def _sent_as_declared(sender_args: dict) -> AbstractContextManager:
@@ -403,12 +399,12 @@ def run_push_exactness(ctx: Ctx, row: argparse.Namespace) -> dict:
         )
     )
 
-    pool = client = rows = baseline = None
+    client = rows = baseline = None
     checks: dict[str, bool] = {}
     metrics: dict[str, float] = {"streamed_pushes": 0}
     bar = _BAR_FLOOR
     if ctx.rank == 0:
-        pool, client = _connect(row.backend, group_port, ctx.device)
+        client = _connect(row.backend, group_port, ctx.device)
     window = broadcast_from_rank0(client.served_max_model_len() if ctx.rank == 0 else None)
     rows = _token_rows(checkpoint, window)
     if ctx.rank == 0:
@@ -421,9 +417,9 @@ def run_push_exactness(ctx: Ctx, row: argparse.Namespace) -> dict:
 
     def pushed(label: str, **sender_args) -> tuple[dict[str, float], _RoundSender | None]:
         """One full push and, on rank 0, how far it left the served log-probs from the baseline."""
-        sender = _RoundSender(pool, **sender_args) if ctx.rank == 0 else None
+        sender = _RoundSender(client, **sender_args) if ctx.rank == 0 else None
         with _sent_as_declared(sender_args):
-            streams = isinstance(pool, WeightSyncPool) and pool.streams_next_push
+            streams = ctx.rank == 0 and client.streams_next_push
             sync_weights_to_client(model, sender, ctx.rank == 0, True)
         metrics["streamed_pushes"] += streams
         ctx.barrier()
@@ -538,10 +534,10 @@ def run_push_exactness(ctx: Ctx, row: argparse.Namespace) -> dict:
             if ctx.rank == 0:
                 checks["unchanged_push_restores_the_real_step"] = stays(moved)
     finally:
-        if pool is not None:
-            pool.close_communicator()
+        if client is not None:
+            client.close_communicator()
     if ctx.rank == 0:
-        if isinstance(pool, WeightSyncPool) and client.STREAMS_DECLARED_PUSH:
+        if client.STREAMS_DECLARED_PUSH:
             checks["every_push_after_the_first_streams_declared_ahead"] = metrics["streamed_pushes"] >= 2
         # A close that leaves the engine wedged passes every round above and fails the next trainer at launch.
         checks["server_answers_after_the_close"] = _server_answers(row.backend)

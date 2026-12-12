@@ -9,7 +9,7 @@ from halo.weight_sync.clients.sglang import SGLangWeightSyncClient
 from halo.weight_sync.clients.vllm import VLLMWeightSyncClient
 from halo.weight_sync.pool import WeightSyncPool
 from halo.weight_sync.transport.packed_broadcast import pack_tensors
-from tests.common.weight_sync import ServerlessSGLangClient, Wire, offline_client
+from tests.common.weight_sync import ServerlessSGLangClient, Wire, offline_client, push
 
 _BUFFER = 1000
 # Irregular byte sizes: buffers close past the budget, one tensor is larger than a buffer on its own.
@@ -44,6 +44,25 @@ def _push(pool: WeightSyncPool, tensors: list[tuple[str, torch.Tensor]]) -> None
     for name, tensor in tensors:
         pool.update_named_param(name, tensor)
     pool.finish_weight_update()
+
+
+def test_a_lone_clients_second_push_streams_too(monkeypatch):
+    """Online GRPO pushes through one client of its own, with no pool around it."""
+    monkeypatch.setattr("halo.weight_sync.streamed_push.PACKED_BUFFER_BYTES", _BUFFER)
+    monkeypatch.setattr("halo.weight_sync.clients.base.WEIGHT_SYNC_CHUNK_BYTES", _BUFFER)
+    wire = Wire()
+    client = wire.attach(offline_client(VLLMWeightSyncClient))
+    push(client, _tensors(0))
+    assert wire.streamed == [] and len(wire.chunks) > 1
+    assert client.streams_next_push
+
+    second = _tensors(1)
+    push(client, second)
+
+    assert len(wire.streamed) == 1 and len(wire.streamed[0].buffers) > 1
+    for (name, got), (_, sent) in zip(wire.chunks[-1], second, strict=True):
+        assert torch.equal(got, sent), f"{name} arrived changed"
+    assert (wire.opened, wire.closed) == (2, 2) and client._unusable_reason is None
 
 
 def test_the_wire_plan_cuts_where_the_packed_producer_does():
