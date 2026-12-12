@@ -139,9 +139,9 @@ threads share the forwarding rank's GPU, NICs and process, so that fan-out costs
 each push at half of one server's rate. `rollout_sync_topology: single_group` sends each chunk once
 ([below](#one-group-over-every-server)), and `auto` picks it for a homogeneous fleet.
 
-**The quiesce spans the streaming.** It opens with the first full chunk and closes when the last
-lands, so a server stops serving for as long as the gather runs (minutes at 397B). Every push pauses all servers
-together ([single vs multi-server](../training-methods/async-grpo/setup.md#multiple-servers-and-prefetch)).
+**The quiesce spans the streaming.** It opens at the start of the push, beside the first layer's gather
+(`open_update_ahead`), and closes when the last chunk lands, so a server stops serving for as long as the gather runs
+(minutes at 397B). Every push pauses all servers together ([single vs multi-server](../training-methods/async-grpo/setup.md#multiple-servers-and-prefetch)).
 
 - **vLLM** is paused with `/pause?mode=keep`: in-flight generations (the prefetched rounds) freeze and
   resume under the new weights, the staleness the sampling-logprob IS ratio corrects. vLLM's

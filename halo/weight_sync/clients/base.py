@@ -666,7 +666,7 @@ class WeightSyncClientBase(UpdateStream, ABC):
     def abort_weight_update(self):
         """Close an update the sync opened but cannot finish and drop the buffer; never raises. Once a chunk went
         out there is no state to return to, so the engine stays paused (:meth:`_mark_unusable`)."""
-        self.settle_sent_chunk()
+        self.settle_background_calls()
         self.drain_param_buffer()
         self.release_chunk_staging()
         if not self._update_open:
@@ -698,7 +698,7 @@ class WeightSyncClientBase(UpdateStream, ABC):
         """Drop the communicator of a server known to have restarted, with no request to the server and no handshake
         with the old peer, which is gone. The new server holds no pause, update or group of this client's. Open updates
         are not closed, so the client must be discarded afterwards."""
-        self.settle_sent_chunk()
+        self.settle_background_calls()
         self._paused = False
         if self._transport is not None:
             self._release_transport(at_exit=False, peer_gone=True)

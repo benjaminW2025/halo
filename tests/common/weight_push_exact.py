@@ -312,6 +312,9 @@ class _RoundSender:
     def scope_co_load_groups(self, module_names) -> None:
         self._client.scope_co_load_groups(module_names)
 
+    def open_update_ahead(self) -> None:
+        self._client.open_update_ahead()
+
     def update_named_param(self, name: str, weights: torch.Tensor) -> None:
         if self._leave_out and name.endswith(self._leave_out):
             return

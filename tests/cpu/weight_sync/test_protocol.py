@@ -342,6 +342,41 @@ def test_an_abort_waits_out_the_chunk_in_flight_before_leaving_the_engine_paused
     assert server.count("POST /resume") == 0 and server.paused is True
 
 
+def test_an_update_opened_ahead_pauses_before_the_first_chunk_is_built(server, client, monkeypatch):
+    """The engine quiesces while the trainer gathers its first layer, and the first chunk goes into that update."""
+    monkeypatch.setattr(wsc, "broadcast_packed", _no_op_producer)
+    client.open_update_ahead()
+    _wait_for_count(server, "POST /start_weight_update", 1)
+    assert server.count("POST /update_weights") == 0 and server.paused is True
+
+    push(client, [("w", torch.zeros(4, dtype=torch.bfloat16))])
+
+    assert server.count("POST /pause") == 1 and server.count("POST /start_weight_update") == 1
+    assert server.paused is False and server.update_open is False
+
+
+def test_an_abort_before_any_chunk_closes_an_update_opened_ahead_and_resumes(server, client):
+    """Left paused with nothing sent, the engine would queue every rollout behind a sync that never comes."""
+    client.open_update_ahead()
+    client.abort_weight_update()
+
+    assert server.count("POST /start_weight_update") == 1, "the open never ran: the test is vacuous"
+    assert server.update_open is False and server.paused is False
+
+
+def test_an_update_opened_ahead_that_fails_raises_at_the_first_chunk_and_leaves_the_engine_serving(
+    server, client, monkeypatch
+):
+    monkeypatch.setattr(wsc, "broadcast_packed", _no_op_producer)
+    server.status["/start_weight_update"] = 500
+    client.open_update_ahead()
+
+    with pytest.raises(requests.exceptions.HTTPError, match="500"):
+        push(client, [("w", torch.zeros(4, dtype=torch.bfloat16))])
+
+    assert server.count("POST /update_weights") == 0
+    assert server.paused is False
+
 def test_a_close_that_fails_after_chunks_landed_leaves_the_engine_paused(server, client, monkeypatch):
     """A reload left unfinished holds the same mixed model as a failed chunk, and a resume serves it."""
     monkeypatch.setattr(wsc, "broadcast_packed", _no_op_producer)

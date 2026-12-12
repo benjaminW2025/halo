@@ -142,6 +142,9 @@ class _EventClient:
     def scope_co_load_groups(self, module_names) -> None:
         self.events.append(("scope", tuple(module_names)))
 
+    def open_update_ahead(self) -> None:
+        pass
+
     def update_named_param(self, name: str, weights: torch.Tensor) -> None:
         self.events.append(("send", name))
 

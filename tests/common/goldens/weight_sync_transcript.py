@@ -403,7 +403,7 @@ class Driver:
             for name, dtype, shape in PAYLOADS[self.scenario.payload]:
                 self.client.update_named_param(name, torch.zeros(shape, dtype=dtype))
         except BaseException:
-            self.client.settle_sent_chunk()
+            self.client.settle_background_calls()
             raise
         self.client.await_sent_chunk()
 

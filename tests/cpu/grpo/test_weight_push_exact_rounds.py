@@ -53,6 +53,9 @@ class _Engine:
     def scope_co_load_groups(self, module_names) -> None:
         pass
 
+    def open_update_ahead(self) -> None:
+        pass
+
     def abort_weight_update(self) -> None:
         pass
 

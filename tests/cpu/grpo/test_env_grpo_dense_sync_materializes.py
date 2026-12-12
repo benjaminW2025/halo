@@ -40,6 +40,9 @@ class _RecordingClient:
     def scope_co_load_groups(self, module_names) -> None:
         """Nothing in these models is co-loaded; the push scopes every client before it sends."""
 
+    def open_update_ahead(self) -> None:
+        pass
+
     def update_named_param(self, name: str, weights: torch.Tensor) -> None:
         self.sent.append((name, weights))
 
