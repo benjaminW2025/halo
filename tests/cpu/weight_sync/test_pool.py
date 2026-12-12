@@ -271,7 +271,9 @@ def test_a_server_that_failed_before_streaming_is_still_retried(monkeypatch):
 
 
 def test_a_later_sync_that_fails_before_opening_is_still_retried(monkeypatch):
-    """A finished sync's chunks say nothing about the next one, which has not touched the engine."""
+    """A finished sync's chunks say nothing about the next one, which has not touched the engine. Chunked, as a
+    push declared ahead is never replayed."""
+    monkeypatch.setenv("HALO_WEIGHT_SYNC_STREAMED", "0")
     monkeypatch.setattr("halo.weight_sync.pool.WEIGHT_SYNC_CHUNK_BYTES", 4096)
     wire = Wire()
     pool, clients = _bare_pool(1, wires=[wire])

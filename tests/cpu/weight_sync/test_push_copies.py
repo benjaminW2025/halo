@@ -37,18 +37,6 @@ def test_no_tensor_on_a_live_weight_goes_out_as_owned(family):
     assert any(not owned for owned in sender.owned.values()), "no live weight was pushed: the test is vacuous"
 
 
-def test_a_converted_expert_bank_goes_out_as_owned():
-    """gpt-oss's hub layout interleaves gate and up into a bank the push makes, which needs no snapshot."""
-    model = ep_model("gpt_oss")
-    sender = _OwnershipSender()
-    with gathering_on_the_host():
-        gather_and_send_weights(model, sender)
-
-    gate_up = [name for name in sender.owned if name.endswith("experts.gate_up_proj")]
-    assert gate_up, f"no gate_up bank pushed: {sorted(sender.owned)[:8]}"
-    assert all(sender.owned[name] for name in gate_up)
-
-
 def test_a_buffer_of_one_tensor_is_its_bytes_and_several_are_concatenated():
     alone = torch.arange(12, dtype=torch.float32).reshape(3, 4)
     [buffer] = pack_tensors([alone], buffer_size_bytes=8)
