@@ -124,18 +124,20 @@ def test_a_push_that_ends_short_of_its_manifest_raises_at_the_close(monkeypatch)
         pool.finish_weight_update()
 
 
-def test_an_engine_that_answers_mid_stream_fails_the_push(monkeypatch):
-    """vLLM answers its request only once every declared byte landed, so an early answer is its failure."""
+def test_an_engine_that_refused_its_request_fails_the_push_before_the_next_broadcast(monkeypatch):
+    """A broadcast no peer receives blocks until its deadline, minutes away."""
     wires = [Wire()]
     pool = _pool(monkeypatch, wires)
     _push(pool, _tensors(0))
     tensors = _tensors(1)
     pool.update_named_param(*tensors[0])
-    wires[0].streamed[-1]._answered = True
+    wires[0].streamed[-1].error = RuntimeError("unknown parameter w1")
 
-    with pytest.raises(RuntimeError, match="ended its streamed update before buffer"):
+    with pytest.raises(RuntimeError, match="unknown parameter w1"):
         for name, tensor in tensors[1:]:
             pool.update_named_param(name, tensor)
+    assert wires[0].streamed[-1].buffers == []
+    assert "RESTART" in (pool._clients[0]._unusable_reason or "")
 
 
 def test_with_streaming_off_every_push_goes_chunked(monkeypatch):
@@ -151,7 +153,7 @@ def test_with_streaming_off_every_push_goes_chunked(monkeypatch):
 
 
 def test_an_engine_without_a_streamed_receiver_keeps_every_push_chunked(monkeypatch):
-    client = ServerlessSGLangClient(base_url="http://sglang:30000")
+    client = ServerlessSGLangClient(base_url="http://127.0.0.1:30000")
     pool = _pool(monkeypatch, [client.wire], client_cls=SGLangWeightSyncClient)
     _push(pool, _tensors(0))
     first = client.wire.chunk_names

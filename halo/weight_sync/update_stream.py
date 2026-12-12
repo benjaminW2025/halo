@@ -160,13 +160,10 @@ class UpdateStream(ABC):
         self, buffer: torch.Tensor, *, ready: torch.cuda.Event | None, index: int
     ) -> torch.cuda.Event | None:
         """Queue wire buffer ``index`` of the declared request once ``ready`` passed; returns the event its read retires
-        on. An engine whose request already ended, which it does only on a failure, fails the push here."""
-        ended = [call for call in self._streamed if not call.is_alive()]
-        if ended:
-            self._fail_streamed(
-                RuntimeError(f"a {self.BACKEND_NAME} server ended its streamed update before buffer {index} was sent"),
-                self._streamed,
-            )
+        on. An engine that already refused the request fails the push here, before a broadcast it never receives."""
+        refused = next((call.error for call in self._streamed if call.error is not None), None)
+        if refused is not None:
+            self._fail_streamed(refused, self._streamed)
         try:
             return self.send_wire_buffer(buffer, ready=ready, index=index)
         except BaseException as e:
