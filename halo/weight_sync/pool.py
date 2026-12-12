@@ -182,6 +182,7 @@ class WeightSyncPool:
             owned=owned,
         )
         if alone:
+            self._settle_every_sent_chunk()
             self._run_on_every_client(lambda index: self._clients[index].send_alone(name, snapshot), "chunk flush")
             return
         for client in self._clients:
@@ -347,9 +348,16 @@ class WeightSyncPool:
         return client
 
     def _flush_chunk_to_every_server(self) -> None:
+        self._settle_every_sent_chunk()
         self._run_on_every_client(lambda index: self._clients[index].flush_chunk(), "chunk flush")
         # Every client holds the same snapshots, so what one kept back for a co-load partner they all did.
         self._buffered_bytes = max((client.buffered_bytes for client in self._clients), default=0)
+
+    def _settle_every_sent_chunk(self) -> None:
+        """Wait for every server's chunk in flight before any stages the next, as the shared staging holds one chunk: a
+        server still to stage this one would stage it again over the next."""
+        if len(self._clients) > 1:
+            self._run_on_every_client(lambda index: self._clients[index].await_sent_chunk(), "chunk in flight")
 
     def _run_on_every_client(self, operation: Callable[[int], None], what: str) -> None:
         """Run ``operation(index)`` on every client concurrently, raising one aggregated failure. Indexed, so a
