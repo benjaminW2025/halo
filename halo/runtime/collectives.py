@@ -99,14 +99,23 @@ def _gather_windows(
     total: int,
     *,
     dst: int,
+    dst_span: tuple[int, int],
     group: dist.ProcessGroup | None,
     window_of: Callable[[int, int], torch.Tensor],
 ) -> Iterator[tuple[int, torch.Tensor]]:
     """COLLECTIVE per step: SUM-reduce the ``total`` bytes to ``dst`` in windows, this rank contributing ``source``
     (uint8) at ``[begin, end)`` and zeros elsewhere. ``window_of(start, stop)`` supplies the buffer of a window, which
-    is zeroed first and yielded with its start after each reduce."""
+    is zeroed first and yielded with its start after each reduce. A window inside ``dst_span``, the bytes ``dst``
+    contributes, has no other contributor: every rank skips its reduce, and ``dst`` alone copies and yields it."""
+    is_dst = dist.get_rank() == dst
     for start in range(0, total, _GATHER_WINDOW_BYTES):
         stop = min(start + _GATHER_WINDOW_BYTES, total)
+        if dst_span[0] <= start and stop <= dst_span[1]:
+            if is_dst:
+                window = window_of(start, stop)
+                window.copy_(source[start - begin : stop - begin])
+                yield start, window
+            continue
         window = window_of(start, stop).zero_()
         low, high = max(begin, start), min(end, stop)
         if low < high:
@@ -131,7 +140,14 @@ def gather_on_rank0(payload: Any) -> list[Any] | None:
     received = memoryview(bytearray(total)) if rank == 0 else None
     buffer = torch.empty(min(total, _GATHER_WINDOW_BYTES), dtype=torch.uint8, device=device)
     for start, window in _gather_windows(
-        mine, begin, end, total, dst=0, group=None, window_of=lambda start, stop: buffer[: stop - start]
+        mine,
+        begin,
+        end,
+        total,
+        dst=0,
+        dst_span=(offsets[0], offsets[1]),
+        group=None,
+        window_of=lambda start, stop: buffer[: stop - start],
     ):
         if received is not None:
             received[start : start + window.numel()] = window.cpu().numpy()
@@ -199,9 +215,10 @@ def gather_cat_to_rank(
     """COLLECTIVE over ``group``, which must hold global rank ``dst``: every rank's equal-shaped ``tensor`` concatenated
     along dim 0 in group-rank order, on ``dst`` only (None elsewhere, and on ``dst`` without ``receive``). Like
     :func:`gather_on_rank0` it SUM-reduces windows of the bytes over the communicator's existing ring, each rank
-    contributing zeros outside its own span, so the result is bit exact and no rank but ``dst`` holds more than a window.
-    ``dst`` allocates its result before the collective, so a raise out of it means it never entered and a caller can
-    free memory and call again with ``receive=False`` in step with its peers, which discards the result."""
+    contributing zeros outside its own span, so the result is bit exact and no rank but ``dst`` holds more than a
+    window; a window inside ``dst``'s own span skips the reduce. ``dst`` allocates its result before the collective, so
+    a raise out of it means it never entered and a caller can free memory and call again with ``receive=False`` in step
+    with its peers, which discards the result."""
     if world_size <= 1:
         return tensor
     tensor = tensor.contiguous()
@@ -209,6 +226,7 @@ def gather_cat_to_rank(
     sends = tensor.view(-1).view(torch.uint8)
     total = sends.numel() * world_size
     begin, end = position * sends.numel(), (position + 1) * sends.numel()
+    dst_position = dst if group is None else dist.get_group_rank(group, dst)
     result = None
     if receive and dist.get_rank() == dst:
         result = torch.empty(
@@ -223,6 +241,7 @@ def gather_cat_to_rank(
         end,
         total,
         dst=dst,
+        dst_span=(dst_position * sends.numel(), (dst_position + 1) * sends.numel()),
         group=group,
         window_of=lambda start, stop: wire[start:stop] if result is not None else scratch[: stop - start],
     ):

@@ -107,13 +107,15 @@ the chunk in flight. The first chunk is sent in turn, so a sync that failed befo
 a reconnect.
 
 The sync's expert gather delivers each layer to the forwarding rank alone, over the EP group's ring
-(`gather_cat_to_rank`: SUM-reduced byte windows, bit exact, one window on every other rank), so no other rank
-assembles a layer. A ring reduce moves about as many bytes per link as an all-gather; the gain is the absent assembly
-on peers, the skipped repeat in other EP groups and the overlap with the send. Under deferred DP the EP groups that do
-not hold the forwarding rank join no expert collective, and expert-TP shards still gather across their group. Layer
-k+1's gather is issued on a side stream before layer k is forwarded (`HALO_WEIGHT_SYNC_GATHER_AHEAD`, 1 by default, 0
-for strictly in turn), in the same collective order on every rank. Each layer ahead keeps one more assembled layer on
-the forwarding GPU. Gathered checkpoint saves keep the all-rank gather.
+(`gather_cat_to_rank`: SUM-reduced byte windows, bit exact, one window on every other rank), so no other rank assembles
+a layer. A ring reduce moves about as many bytes per link as an all-gather; the gain is the absent assembly on peers,
+the skipped repeat in other EP groups and the overlap with the send. A window inside the forwarding rank's own shard
+has no other contributor and skips its reduce: at EP 2 a gpt-oss-20b bank reduces 9 of its 16 windows. Under deferred
+DP the EP groups that do not hold the forwarding rank join no expert collective, and expert-TP shards still gather
+across their group. Layer k+1's gather is issued on a side stream before layer k is forwarded
+(`HALO_WEIGHT_SYNC_GATHER_AHEAD`, 1 by default, 0 for strictly in turn), in the same collective order on every rank.
+Each layer ahead keeps one more assembled layer on the forwarding GPU. Gathered checkpoint saves keep the all-rank
+gather.
 
 The dense weights gather a batch at a time, each batch up to the chunk budget (`gather_full_tensor_batch`,
 `halo/runtime/dtensor.py`): the row-sharded ones (FSDP2, HSDP) of one mesh dimension and dtype share one all-gather,
