@@ -92,6 +92,10 @@ class RingVLLMClient(VLLMWeightSyncClient):
     def send_chunk(self, chunk) -> None:
         self.ring.send(chunk)
 
+    def send_wire_buffer(self, buffer, *, ready, index):
+        self.ring.send([(f"wire buffer {index}", buffer)])
+        return None
+
     def abort_transport(self) -> None:
         if self._transport is not None:
             self._transport.abort()

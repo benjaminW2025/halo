@@ -15,9 +15,9 @@ logger = logging.getLogger(__name__)
 
 
 class StreamedPush:
-    """One push into every stream of ``streams``, which must each send the tensors of ``manifest`` in its order. A
-    tensor that differs from its entry raises before it is copied; once the request is declared, the raise leaves the
-    engines unservable, as a failed chunk does."""
+    """One push into every stream of ``streams``, which must send the tensors of ``manifest`` in its order. A tensor
+    that differs from its entry raises before it is copied; past the first, the request is declared, and the raise
+    leaves the engines unservable, as a failed chunk does."""
 
     def __init__(self, manifest: Sequence[ManifestEntry], device: torch.device, streams: Sequence[UpdateStream]):
         self._manifest = manifest

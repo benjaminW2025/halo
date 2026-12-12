@@ -97,19 +97,20 @@ def test_a_tensor_the_manifest_does_not_hold_fails_the_push_and_leaves_the_serve
     assert "RESTART" in (pool._clients[0]._unusable_reason or "")
 
 
-def test_a_first_tensor_the_manifest_does_not_hold_fails_before_any_server_is_touched(monkeypatch):
+def test_a_push_that_starts_off_the_manifest_goes_chunked_and_records_its_own(monkeypatch):
+    """Nothing is declared before the first tensor, so a push of other tensors is still safe to send chunked."""
     wires = [Wire()]
     pool = _pool(monkeypatch, wires)
     _push(pool, _tensors(0))
-    opened = wires[0].opened
+    other = [(f"other{index}", tensor) for index, (_, tensor) in enumerate(_tensors(1))]
+    before = len(wires[0].chunks)
 
-    with pytest.raises(RuntimeError, match="manifest declared 'w0'"):
-        pool.update_named_param("other", torch.zeros(3, dtype=torch.int16))
-    pool.abort_weight_update()
+    _push(pool, other)
+    assert wires[0].streamed == [] and len(wires[0].chunks) > before + 1, "the push off the manifest was declared"
+    _push(pool, other)
 
-    assert wires[0].opened == opened and wires[0].streamed == []
-    assert pool._clients[0]._unusable_reason is None
-    _push(pool, _tensors(2))  # the next push records its tensors again
+    assert len(wires[0].streamed) == 1, "the push did not record its own manifest"
+    assert [name for name, _ in wires[0].chunks[-1]] == [name for name, _ in other]
     assert pool._clients[0]._unusable_reason is None
 
 
