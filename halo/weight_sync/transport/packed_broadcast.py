@@ -6,11 +6,13 @@ from collections.abc import Sequence
 
 import torch
 
+from halo.env import weight_sync_wire_buffers
 from halo.weight_sync.transport.bounded_waits import CHUNK_SYNC_TIMEOUT_S, bounded_stream_sync
 from halo.weight_sync.transport.pynccl import PyNcclCommunicator
 
-PACKED_BUFFER_BYTES = 1024 * 1024 * 1024
-PACKED_NUM_BUFFERS = 2
+# Wire parameters both sides take at the group's formation: a buffer closes once past PACKED_BUFFER_BYTES.
+PACKED_BUFFER_BYTES = 512 * 1024 * 1024
+PACKED_NUM_BUFFERS = weight_sync_wire_buffers()
 
 
 def allocate_send_buffer(
