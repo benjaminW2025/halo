@@ -118,7 +118,7 @@ def _row_runner(monkeypatch):
         backend: str, drop_from_push: str | None = None, reach: bool = False, reach_leave_out: str | None = None
     ) -> dict[str, bool]:
         engine = _Engine(as_served, backend, drop_from_push)
-        monkeypatch.setattr(weight_push_exact, "resolve_weight_sync_client", lambda name: engine)
+        monkeypatch.setattr(weight_push_exact, "_connect", lambda backend, port, device: (engine, engine))
         row = argparse.Namespace(
             family="bailing_moe", backend=backend, ep_size=1, tp_size=1, reach=reach, reach_leave_out=reach_leave_out
         )

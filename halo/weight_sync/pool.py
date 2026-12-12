@@ -162,6 +162,11 @@ class WeightSyncPool:
             for client in self._clients:
                 client.open_update_ahead()
 
+    @property
+    def streams_next_push(self) -> bool:
+        """Whether the next push is declared ahead, from the last one's tensors, should it start with the same."""
+        return self._manifest is not None and weight_sync_streamed_push()
+
     def update_named_param(self, name: str, weights: torch.Tensor, *, owned: bool = False) -> None:
         """Buffer one shared snapshot in every client, sending the pending chunk to every server first when it would
         overflow, as a snapshot may go only once every server sent it. A push declared ahead from the last one's
@@ -170,7 +175,7 @@ class WeightSyncPool:
             raise RuntimeError("WeightSyncPool not initialized. Call init_communicator() first.")
         if not self._clients:
             return
-        if self._streamed is None and not self._recording and self._manifest is not None:
+        if self._streamed is None and not self._recording and self.streams_next_push:
             # A push that starts off the manifest goes chunked and records its own, as nothing is declared yet.
             if self._manifest[0] == ManifestEntry.of(name, weights):
                 self._streamed = StreamedPush(self._manifest, self._device or weights.device, self._clients)
