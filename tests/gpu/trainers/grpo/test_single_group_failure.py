@@ -61,17 +61,30 @@ def run(ctx) -> dict:
         )
 
         sent = []
-        real = WeightSyncGroup._transmit_chunk
+        real_chunk, real_buffer = WeightSyncGroup._transmit_chunk, WeightSyncGroup.send_wire_buffer
 
-        def kill_after_first_chunk(group, chunk, final=False):
-            real(group, chunk, final)
-            sent.append(len(chunk))
+        def count_and_kill() -> None:
+            sent.append(1)
             if len(sent) == _CHUNKS_BEFORE_THE_KILL:
                 _control("kill", str(last))
 
+        def kill_after_first_chunk(group, chunk, final=False):
+            real_chunk(group, chunk, final)
+            if chunk:
+                count_and_kill()
+
+        # A push declared ahead is one request streamed in wire buffers: the kill lands mid-stream all the same.
+        def kill_after_first_buffer(group, buffer, *, ready, index):
+            read = real_buffer(group, buffer, ready=ready, index=index)
+            count_and_kill()
+            return read
+
         started = time.monotonic()
         failure = None
-        with patch.object(WeightSyncGroup, "_transmit_chunk", kill_after_first_chunk):
+        with (
+            patch.object(WeightSyncGroup, "_transmit_chunk", kill_after_first_chunk),
+            patch.object(WeightSyncGroup, "send_wire_buffer", kill_after_first_buffer),
+        ):
             try:
                 timed_push(pool, everything)
             except RuntimeError as e:
