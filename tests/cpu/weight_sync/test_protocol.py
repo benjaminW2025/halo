@@ -24,6 +24,7 @@ from halo.trainers.grpo.rollout.engine_preflight import (
     probe_sampler_logprob_semantics,
     verify_context_window,
 )
+from halo.weight_sync.chunking import rides_alone
 from halo.weight_sync.clients import base as client_base
 from halo.weight_sync.clients import vllm as wsc
 from halo.weight_sync.clients.sglang import SGLangWeightSyncClient
@@ -401,6 +402,31 @@ def test_an_update_opened_ahead_that_fails_raises_at_the_first_chunk_and_leaves_
 
     assert server.count("POST /update_weights") == 0
     assert server.paused is False
+
+
+@pytest.mark.parametrize(
+    ("buffered", "nbytes", "alone"),
+    [(0, 1000, False), (500, 400, False), (500, 600, True), (600, 500, False), (100, 2000, True), (600, 900, False)],
+    ids=["nothing pending", "fits", "big and does not fit", "small and does not fit", "over the budget",
+         "pending half full"],
+)
+def test_a_tensor_rides_alone_only_when_it_is_big_does_not_fit_and_the_pending_are_under_half(buffered, nbytes, alone):
+    assert rides_alone(buffered, nbytes, 1024) is alone
+
+
+def test_big_tensors_ride_alone_so_the_half_full_ones_pair_up(server, client, monkeypatch):
+    """gpt-oss's banks: a gate_up over half the budget, then a down under half. Flushing the pending down before each
+    gate_up sends every down in a half-empty chunk; riding the gate_up alone lets two downs share one."""
+    monkeypatch.setattr(wsc, "broadcast_packed", _no_op_producer)
+    monkeypatch.setattr("halo.weight_sync.clients.base.WEIGHT_SYNC_CHUNK_BYTES", 1024)
+    banks = [(f"{kind}{layer}", torch.zeros(500 if kind == "G" else 250, dtype=torch.bfloat16))
+             for layer in (1, 2, 3) for kind in ("G", "D")]
+    push(client, banks)
+
+    declared = [body["update_info"]["names"] for path, body in server.posted if path == "/update_weights"]
+    assert declared == [["G1"], ["G2"], ["D1", "D2"], ["G3"], ["D3"]]
+    assert sorted(name for chunk in declared for name in chunk) == sorted(name for name, _ in banks)
+
 
 def test_a_close_that_fails_after_chunks_landed_leaves_the_engine_paused(server, client, monkeypatch):
     """A reload left unfinished holds the same mixed model as a failed chunk, and a resume serves it."""

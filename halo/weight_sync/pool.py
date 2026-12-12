@@ -10,7 +10,12 @@ from typing import Any
 
 import torch
 
-from halo.weight_sync.chunking import WEIGHT_SYNC_CHUNK_BYTES, resolve_sync_device, snapshot_to_sync_device
+from halo.weight_sync.chunking import (
+    WEIGHT_SYNC_CHUNK_BYTES,
+    resolve_sync_device,
+    rides_alone,
+    snapshot_to_sync_device,
+)
 from halo.weight_sync.clients.base import WeightSyncClientBase
 from halo.weight_sync.clients.server_calls import map_concurrently
 from halo.weight_sync.group import WeightSyncGroup
@@ -156,15 +161,19 @@ class WeightSyncPool:
             raise RuntimeError("WeightSyncPool not initialized. Call init_communicator() first.")
         if not self._clients:
             return
+        alone = rides_alone(self._buffered_bytes, weights.nbytes, WEIGHT_SYNC_CHUNK_BYTES)
         snapshot = snapshot_to_sync_device(
             name,
             weights,
             device=self._device,
-            buffered_bytes=self._buffered_bytes,
+            buffered_bytes=0 if alone else self._buffered_bytes,
             budget=WEIGHT_SYNC_CHUNK_BYTES,
             flush=self._flush_chunk_to_every_server,
             owned=owned,
         )
+        if alone:
+            self._run_on_every_client(lambda index: self._clients[index].send_alone(name, snapshot), "chunk flush")
+            return
         for client in self._clients:
             client.buffer_param(name, snapshot)
         self._buffered_bytes += snapshot.nbytes

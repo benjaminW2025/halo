@@ -122,6 +122,18 @@ class UpdateStream(ABC):
         self._param_buffer = held
         self._buffered_bytes = sum(snapshot.nbytes for _, snapshot in held)
 
+    def send_alone(self, name: str, snapshot: torch.Tensor) -> None:
+        """Send ``snapshot`` as a chunk of its own ahead of the buffered snapshots, which stay buffered (see
+        :func:`rides_alone`); a co-load partner it waits for keeps it buffered too."""
+        pending, pending_bytes = self._param_buffer, self._buffered_bytes
+        self._param_buffer, self._buffered_bytes = [], 0
+        self.buffer_param(name, snapshot)
+        try:
+            self.flush_chunk()
+        finally:
+            self._param_buffer = pending + self._param_buffer
+            self._buffered_bytes += pending_bytes
+
     def await_sent_chunk(self) -> None:
         """Wait for the chunk sent beside the caller and raise its failure; a chunk still running past its deadline
         leaves the engine unservable."""
