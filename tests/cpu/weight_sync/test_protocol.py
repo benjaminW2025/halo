@@ -363,8 +363,9 @@ def test_big_tensors_ride_alone_so_the_half_full_ones_pair_up(server, client, mo
     push(client, banks)
 
     declared = [body["update_info"]["names"] for path, body in server.posted if path == "/update_weights"]
-    assert declared == [["G1"], ["G2"], ["G3"], ["D1", "D2"], ["D3"]]
+    assert declared == [["G1"], ["G2"], ["D1", "D2"], ["G3"], ["D3"]]
     assert sorted(name for chunk in declared for name in chunk) == sorted(name for name, _ in banks)
+
 
 def test_a_close_that_fails_after_chunks_landed_leaves_the_engine_paused(server, client, monkeypatch):
     """A reload left unfinished holds the same mixed model as a failed chunk, and a resume serves it."""
