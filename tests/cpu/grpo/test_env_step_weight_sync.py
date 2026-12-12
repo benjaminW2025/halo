@@ -115,6 +115,7 @@ class _EngineClient(RecordingSender):
 
     BACKEND_NAME = "vLLM"
     CHUNK_STAGER = PackedChunkStager
+    STREAMS_DECLARED_PUSH = False
     BUILT: list["_EngineClient"] = []
     FAIL = False
 

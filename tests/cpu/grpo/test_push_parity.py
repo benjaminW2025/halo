@@ -38,6 +38,7 @@ class _Engine:
 class _Member(_Engine):
     BACKEND_NAME = "stub"
     CO_LOADED_PARAM_GROUPS = ()
+    STREAMS_DECLARED_PUSH = False
 
 
 def _trainer(*, cp: bool = False):

@@ -173,7 +173,7 @@ class WeightSyncPool:
         if self._streamed is None and not self._recording and self._manifest is not None:
             # A push that starts off the manifest goes chunked and records its own, as nothing is declared yet.
             if self._manifest[0] == ManifestEntry.of(name, weights):
-                self._streamed = StreamedPush(self._manifest, self._device, self._clients)
+                self._streamed = StreamedPush(self._manifest, self._device or weights.device, self._clients)
             else:
                 self._manifest = None
         if self._streamed is not None:
@@ -211,7 +211,7 @@ class WeightSyncPool:
         finally:
             self._stager.release()
         self._buffered_bytes = 0
-        if recorded and self._clients[0].STREAMS_DECLARED_PUSH and weight_sync_streamed_push():
+        if recorded and self._client_cls.STREAMS_DECLARED_PUSH and weight_sync_streamed_push():
             self._manifest = recorded
 
     def abort_weight_update(self) -> None:

@@ -237,7 +237,10 @@ def test_a_server_restarted_between_syncs_re_forms_the_group_once_and_the_sync_c
     assert all(server.count(f"POST {_JOIN[engine]}") == 2 for server in servers), "the group did not re-form once"
     if engine == "sglang":
         assert _join_body(engine, servers[0])["group_name"] != first_name, "a re-form reused a group name"
-    assert ring.chunks == [["w0", "w1"], ["w0", "w1"]]
+    # vLLM declares the second push ahead, from the first, and streams it as one wire buffer.
+    assert ring.chunks == [["w0", "w1"], ["w0", "w1"] if engine == "sglang" else ["wire buffer 0"]]
+    if engine == "vllm":
+        assert all(server.bodies["/update_weights"]["update_info"]["names"] == ["w0", "w1"] for server in servers)
     assert not any(server.paused for server in servers)
     assert ring.released >= 1, "the old group's trainer half was never released"
 
