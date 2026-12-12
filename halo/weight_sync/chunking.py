@@ -74,9 +74,10 @@ def declared_co_load_groups(
 
 def rides_alone(buffered_bytes: int, nbytes: int, budget: int) -> bool:
     """Whether a tensor of ``nbytes`` goes out as a chunk of its own ahead of the ``buffered_bytes`` pending: one over
-    half the budget that does not fit beside them. Flushing them first would close a chunk that is half empty, and the
-    pending ones can still pair with the next small tensor."""
-    return buffered_bytes > 0 and buffered_bytes + nbytes > budget and 2 * nbytes > budget
+    half the budget that does not fit beside them, while they fill under half of it. Flushing them first would close a
+    chunk that is half empty, and they can still pair with the next small tensor; a pending chunk at least half full
+    goes out first, in order."""
+    return 0 < 2 * buffered_bytes < budget and buffered_bytes + nbytes > budget and 2 * nbytes > budget
 
 
 def resolve_sync_device(device: torch.device | str | int) -> torch.device:

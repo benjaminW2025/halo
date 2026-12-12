@@ -95,10 +95,10 @@ layerwise-reload phase); N × `/update_weights_from_distributed` inside a `/begi
 forwarding rank stages one chunk on its sync GPU, not the model (~800 GB at 400B): packed, double-
 buffered buffers on vLLM, typed chunks on SGLang, each the size of its chunk. A chunk is cut before
 `HALO_WEIGHT_SYNC_CHUNK_MB` (1 GiB) is exceeded, and a larger tensor rides alone. A tensor over half the budget that
-does not fit beside the pending ones goes alone ahead of them, which stay to pair with the next small one
-(`rides_alone`): on gpt-oss-20b two down projections share a chunk instead of each closing one half empty. The engines
-take a chunk's tensors in any order, as vLLM processes a module once all of its tensors arrived. A chunk staged in
-pinned host memory instead crosses PCIe twice before the NIC sees it: 19–24 GB/s against 53–80 GB/s
+does not fit beside pending ones filling under half the budget goes alone ahead of them, which stay to pair with the
+next small one (`rides_alone`): on gpt-oss-20b two down projections share a chunk instead of each closing one half
+empty. The engines take a chunk's tensors in any order, as vLLM processes a module once all of its tensors arrived.
+A chunk staged in pinned host memory instead crosses PCIe twice before the NIC sees it: 19–24 GB/s against 53–80 GB/s
 staged on the device (8× B300 nodes over EFA; the vLLM rate measured on vLLM 0.26.0, the SGLang rate
 measured on SGLang 0.5.17).
 
