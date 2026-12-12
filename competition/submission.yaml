@@ -31,10 +31,10 @@ track: "opt-gpt-oss"
 partner_tracks: []
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: ""
+title: "Faster RL weight sync to vLLM: one streamed request per push"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: ""
+description: "Makes the RL weight push from the trainer to vLLM faster, bit for bit the same weights. The biggest step sends every push after the first as one request, declared from the previous push, so vLLM loads one buffer while the next arrives. Smaller steps batch the dense gathers, overlap each send with the next gather, skip redundant reduces in the expert gather, drop copies on the sending GPU and build gpt-oss gate/up banks straight into the send buffer. All in halo/weight_sync and the push path, for every model on vLLM."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -57,7 +57,7 @@ run:
   command: ""       # ONE command that reproduces your result
   config: ""        # path of the configuration it uses, if any
   gpus: 1           # GPUs it needs, 1 to 8, on one node
-  hardware: ""      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
+  hardware: "H200"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
   minutes: null     # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
@@ -156,10 +156,10 @@ writeup: ""         # address of your writeup on your HuggingFace Space or on Lo
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
 artifacts: []       # paths with logs, traces or profiles
-agents: [{name: "Codex", model: "GPT-6"}]          # coding agents used: - {name: "Claude Code", model: "..."}
+agents: [{name: "Claude Code", model: "Claude Opus 5.5"}, {name: "Codex", model: "GPT Astra 6.2"}]          # coding agents used: - {name: "Claude Code", model: "..."}
 notes: ""           # free form: anything else the judges should know
-limitations: ""     # free form: where it does not help, what it costs, what you did not test
+limitations: "SGLang keeps chunked pushes. Three 512 MiB send buffers cost about 1.7 GiB on the sending GPU for 18 ms; HALO_WEIGHT_SYNC_WIRE_BUFFERS=2 gives it back. Each buffer is sized by the largest tensor, so on very large MoE models a buffer can be several GB. A push that sends different tensors than the one before fails loudly after the first tensor. Measured on 4x H200 only."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
-extra: {model: "unsloth/gpt-oss-20b-BF16"}           # for example {model: "openai/gpt-oss-20b", reference_row: "gpt-oss-20b-sft-ep8"}
+extra: {model: "unsloth/gpt-oss-20b-BF16", reference_row: "gpt-oss-20b-weight-sync-ep2"}           # for example {model: "openai/gpt-oss-20b", reference_row: "gpt-oss-20b-sft-ep8"}
