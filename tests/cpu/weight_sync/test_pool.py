@@ -165,7 +165,8 @@ def test_pool_releases_a_chunks_snapshots_once_every_server_sent_it(monkeypatch)
     pool, clients = _bare_pool(2, wires=[Wire(retain=False), Wire(retain=False)])
     refs: list[weakref.ref] = []
 
-    for index in range(10):
+    # The chunk in flight is held until the next flush collects its reply, so three chunks release the first.
+    for index in range(20):
         pool.update_named_param(f"w{index}", torch.zeros(128, dtype=torch.float32))
         refs.append(weakref.ref(clients[0]._param_buffer[-1][1]))
     assert 0 < _live(refs) < len(refs), "no chunk went out mid-stream — the flush never ran"
