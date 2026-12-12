@@ -52,7 +52,7 @@ class _FakeClient:
     def scope_co_load_groups(self, module_names) -> None:
         """Nothing in this policy is co-loaded; the forwarding rank scopes its client before the push."""
 
-    def update_named_param(self, name: str, weights: torch.Tensor) -> None:
+    def update_named_param(self, name: str, weights: torch.Tensor, *, owned: bool = False) -> None:
         self.sent.append(name)
         if self._fail_send_at and len(self.sent) == self._fail_send_at:
             raise _EngineRejected(f"engine refused parameter {len(self.sent)}")

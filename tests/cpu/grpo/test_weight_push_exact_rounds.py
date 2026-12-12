@@ -56,7 +56,7 @@ class _Engine:
     def abort_weight_update(self) -> None:
         pass
 
-    def update_named_param(self, name: str, weights: torch.Tensor) -> None:
+    def update_named_param(self, name: str, weights: torch.Tensor, *, owned: bool = False) -> None:
         if self._drop is None or not name.endswith(self._drop):
             self._incoming[name] = weights.detach().clone()
 

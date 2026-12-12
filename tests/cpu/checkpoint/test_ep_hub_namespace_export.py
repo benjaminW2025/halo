@@ -166,7 +166,7 @@ class _RecordingSender:
     def __init__(self):
         self.sent: dict[str, torch.Tensor] = {}
 
-    def update_named_param(self, name: str, weights: torch.Tensor) -> None:
+    def update_named_param(self, name: str, weights: torch.Tensor, *, owned: bool = False) -> None:
         assert name not in self.sent, f"{name} forwarded twice"
         self.sent[name] = weights
 

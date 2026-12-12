@@ -142,7 +142,7 @@ class _EventClient:
     def scope_co_load_groups(self, module_names) -> None:
         self.events.append(("scope", tuple(module_names)))
 
-    def update_named_param(self, name: str, weights: torch.Tensor) -> None:
+    def update_named_param(self, name: str, weights: torch.Tensor, *, owned: bool = False) -> None:
         self.events.append(("send", name))
 
     def finish_weight_update(self) -> None:
