@@ -36,6 +36,9 @@ class StreamedPush:
                 offset += manifest[entry].nbytes
             sizes.append(offset)
         self._sizes = sizes
+        self._index_of = {entry.name: index for index, entry in enumerate(manifest)}
+        # Entries built in their place on the wire, by index, with the address :meth:`slot` handed out.
+        self._placed: dict[int, int] = {}
         self._slots: list[torch.Tensor] = []
         # Per slot, the events the sends of the buffer it last carried retire on, which its next buffer waits for.
         self._readers: list[list[torch.cuda.Event]] = [[] for _ in range(PACKED_NUM_BUFFERS)]
@@ -65,11 +68,33 @@ class StreamedPush:
         if offset == 0 and caller is not None:
             for read in self._readers[buffer % PACKED_NUM_BUFFERS]:
                 caller.wait_event(read)
-        source = weights.detach().reshape(-1).view(torch.uint8)
-        slot[offset : offset + source.numel()].copy_(source, non_blocking=True)
+        if self._placed.pop(self._position, None) != weights.data_ptr():
+            source = weights.detach().reshape(-1).view(torch.uint8)
+            slot[offset : offset + source.numel()].copy_(source, non_blocking=True)
         self._position += 1
         if self._position == self._buffers[buffer].stop:
             self._send(buffer, caller)
+
+    def slot(self, name: str, shape: torch.Size, dtype: torch.dtype) -> torch.Tensor | None:
+        """The place on the wire of declared tensor ``name``, for its producer to build it there and :meth:`add` it
+        without a copy; ``None`` where its buffer's slot still carries an unsent one, or before the push opened. The
+        current stream waits for the slot's last sends."""
+        index = self._index_of.get(name)
+        if not self._slots or index is None or index < self._position:
+            return None
+        if self._manifest[index] != ManifestEntry(name, dtype, tuple(shape)):
+            return None
+        buffer, offset = self._buffer_of[index], self._offset_of[index]
+        if buffer >= self._buffer_of[self._position] + PACKED_NUM_BUFFERS or offset % dtype.itemsize:
+            return None
+        if self._device.type == "cuda":
+            caller = torch.cuda.current_stream(self._device)
+            for read in self._readers[buffer % PACKED_NUM_BUFFERS]:
+                caller.wait_event(read)
+        nbytes = self._manifest[index].nbytes
+        place = self._slots[buffer % PACKED_NUM_BUFFERS][offset : offset + nbytes].view(dtype).view(shape)
+        self._placed[index] = place.data_ptr()
+        return place
 
     def require_complete(self) -> None:
         """Raise unless every declared tensor was sent."""
@@ -130,6 +155,10 @@ class DeclaredPushes:
             return True
         self._recording.append(ManifestEntry.of(name, weights))
         return False
+
+    def wire_slot(self, name: str, shape: torch.Size, dtype: torch.dtype) -> torch.Tensor | None:
+        """Where a streamed push would copy ``name`` (:meth:`StreamedPush.slot`); ``None`` outside one."""
+        return None if self._streamed is None else self._streamed.slot(name, shape, dtype)
 
     def require_complete(self) -> None:
         """Raise unless a streamed push sent every declared tensor; before the close."""

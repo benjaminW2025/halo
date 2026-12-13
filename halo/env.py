@@ -123,6 +123,12 @@ def weight_sync_gather_ahead() -> int:
     return env_non_negative_int("HALO_WEIGHT_SYNC_GATHER_AHEAD", 1)
 
 
+def weight_sync_wire_buffers() -> int:
+    """Packed buffers in flight on each side of a vLLM weight push; each one past the first holds one more of the
+    push's largest tensor on the forwarding GPU."""
+    return env_positive_int("HALO_WEIGHT_SYNC_WIRE_BUFFERS", 3)
+
+
 def weight_sync_streamed_push() -> bool:
     """Whether the RL weight sync declares every push after the first as one request, from the previous push's tensors,
     to an engine that takes one; off, each chunk is its own request."""

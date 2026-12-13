@@ -7,7 +7,8 @@ from __future__ import annotations
 import pytest
 import torch
 
-from halo.models.moe.expert_layout import interleave_gate_up, split_interleaved_gate_up
+from halo.models.moe.expert_layout import interleave_gate_up, split_interleaved_gate_up, to_hub_expert_tensors
+from halo.models.moe.family_specs import GPT_OSS
 
 E, H, M = 3, 5, 4  # experts, hidden, intermediate
 
@@ -34,6 +35,26 @@ def test_the_split_reads_the_halves_the_checkpoint_wrote():
     gate, up = split_interleaved_gate_up(fused)
     assert torch.equal(gate, torch.tensor([[1.0, 2.0, 3.0]]))
     assert torch.equal(up, torch.tensor([[10.0, 20.0, 30.0]]))
+
+
+def test_a_placed_bank_is_built_in_place_with_the_same_bytes():
+    """The push builds the hub's gate/up bank where the wire carries it; the bytes must be the fresh build's."""
+    gate, up, down = torch.randn(E, H, M), torch.randn(E, H, M), torch.randn(E, M, H)
+    banks = {"gate_proj_gmm": gate, "up_proj_gmm": up, "down_proj": down}
+    fresh = to_hub_expert_tensors(GPT_OSS.expert_layout, banks, device="cpu")
+    asked = []
+    out = torch.full((E, H, 2 * M), float("nan"))
+
+    def place(key, shape, dtype):
+        asked.append((key, tuple(shape), dtype))
+        return out
+
+    placed = to_hub_expert_tensors(GPT_OSS.expert_layout, banks, device="cpu", place=place)
+
+    key = next(key for key in fresh if key.endswith("gate_up_proj"))
+    assert asked == [(key, (E, H, 2 * M), gate.dtype)]
+    assert placed[key].data_ptr() == out.data_ptr(), "the bank was built anew instead of in its place"
+    assert all(torch.equal(placed[name], fresh[name]) for name in fresh)
 
 
 if __name__ == "__main__":

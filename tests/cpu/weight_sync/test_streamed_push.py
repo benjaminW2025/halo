@@ -65,6 +65,56 @@ def test_a_lone_clients_second_push_streams_too(monkeypatch):
     assert (wire.opened, wire.closed) == (2, 2) and client._unusable_reason is None
 
 
+def test_a_tensor_built_in_its_wire_slot_goes_out_without_a_copy(monkeypatch):
+    """gpt-oss's interleaved gate/up bank is built where the wire carries it, so the push holds no second copy."""
+    wire = Wire()
+    pool = _pool(monkeypatch, [wire])
+    _push(pool, _tensors(0))
+    second = _tensors(1)
+    pool.update_named_param(*second[0])
+    name, tensor = second[1]
+    place = pool.wire_slot(name, tensor.shape, tensor.dtype)
+    assert place is not None and place.shape == tensor.shape
+    place.copy_(tensor)
+
+    copies = []
+    real_copy = torch.Tensor.copy_
+
+    def counting_copy(self, source, *args, **kwargs):
+        copies.append(source.data_ptr())
+        return real_copy(self, source, *args, **kwargs)
+
+    monkeypatch.setattr(torch.Tensor, "copy_", counting_copy)
+    pool.update_named_param(name, place)
+    assert copies == [], "the push copied a tensor already in its place on the wire"
+    monkeypatch.setattr(torch.Tensor, "copy_", real_copy)
+    for rest in second[2:]:
+        pool.update_named_param(*rest)
+    pool.finish_weight_update()
+
+    for (got_name, got), (_, sent) in zip(wire.chunks[-1], second, strict=True):
+        assert torch.equal(got, sent), f"{got_name} arrived changed"
+
+
+def test_no_slot_is_handed_out_over_a_buffer_still_to_be_sent(monkeypatch):
+    """A slot carries one buffer at a time: a tensor of the buffer after next would overwrite the unsent one."""
+    wire = Wire()
+    pool = _pool(monkeypatch, [wire])
+    _push(pool, _tensors(0))
+    second = _tensors(1)
+    entries = [ManifestEntry.of(name, tensor) for name, tensor in second]
+    buffers = plan_wire_buffers(entries, _BUFFER)
+    assert len(buffers) > 2, "the push must span three buffers, or the refusal is vacuous"
+    far_name, far = second[buffers[2].start]
+    assert pool.wire_slot(far_name, far.shape, far.dtype) is None, "nothing is open before the first tensor"
+    pool.update_named_param(*second[0])
+
+    assert pool.wire_slot(far_name, far.shape, far.dtype) is None
+    near_name, near = second[buffers[1].start]
+    assert pool.wire_slot(near_name, near.shape, near.dtype) is not None
+    assert pool.wire_slot(near_name, near.shape, torch.float32) is None, "a slot of another dtype or shape"
+
+
 def test_the_wire_plan_cuts_where_the_packed_producer_does():
     """The receiver cuts its buffers from the declared names alone, so a plan cut elsewhere would unpack shifted
     bytes into every tensor after the first misplaced cut."""

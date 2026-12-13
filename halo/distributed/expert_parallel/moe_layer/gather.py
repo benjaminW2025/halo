@@ -13,7 +13,7 @@ import torch
 
 from halo.distributed.expert_parallel.config import EPConfig
 from halo.models.introspection.param_roles import persistent_buffers
-from halo.models.moe.expert_layout import ExpertLayout, to_hub_expert_tensors
+from halo.models.moe.expert_layout import ExpertLayout, ExpertPlacement, to_hub_expert_tensors
 from halo.models.moe.expert_lora_spec import expert_lora_delta
 from halo.models.moe.family_specs import MoEFamilySpec
 from halo.runtime.collectives import all_gather_cat, gather_cat_to_rank, group_holds_rank
@@ -38,15 +38,16 @@ class ExpertGather:
         self._device = device
         self._ready = ready
 
-    def finish(self) -> dict:
-        """The hub-layout tensors on ``device``; ``{}`` where nothing was retained."""
+    def finish(self, place: ExpertPlacement | None = None) -> dict:
+        """The hub-layout tensors on ``device``, a built bank written where ``place`` hands out memory for it; ``{}``
+        where nothing was retained."""
         gathered, self._gathered = self._gathered, {}
         if self._ready is not None:
             stream = torch.cuda.current_stream()
             stream.wait_event(self._ready)
             for tensor in gathered.values():
                 tensor.record_stream(stream)
-        return to_hub_expert_tensors(self._layout, gathered, device=self._device) if gathered else {}
+        return to_hub_expert_tensors(self._layout, gathered, device=self._device, place=place) if gathered else {}
 
 
 class EPGatherMixin:

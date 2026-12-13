@@ -680,6 +680,10 @@ class WeightSyncClientBase(UpdateStream, ABC):
         else:
             self.buffer_param(name, snapshot)
 
+    def wire_slot(self, name: str, shape: torch.Size, dtype: torch.dtype) -> torch.Tensor | None:
+        """Where the push in progress would copy ``name`` on the wire, for its producer to build it there."""
+        return self._pushes.wire_slot(name, shape, dtype)
+
     @property
     def streams_next_push(self) -> bool:
         """Whether the next push is declared ahead, from the last one's tensors, should it start with the same."""

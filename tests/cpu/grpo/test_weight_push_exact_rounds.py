@@ -58,6 +58,9 @@ class _Engine:
     def open_update_ahead(self) -> None:
         pass
 
+    def wire_slot(self, name, shape, dtype) -> None:
+        return None
+
     def abort_weight_update(self) -> None:
         pass
 

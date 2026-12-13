@@ -189,6 +189,10 @@ class WeightSyncPool:
             client.buffer_param(name, snapshot)
         self._buffered_bytes += snapshot.nbytes
 
+    def wire_slot(self, name: str, shape: torch.Size, dtype: torch.dtype) -> torch.Tensor | None:
+        """Where the push in progress would copy ``name`` on the wire, for its producer to build it there."""
+        return self._pushes.wire_slot(name, shape, dtype)
+
     def finish_weight_update(self) -> None:
         """Send the tail chunk to every server and close their updates; no-op if nothing was buffered. The fan-out
         shares the forwarding rank's GPU and NICs, so it costs the sum of the pushes, not the slowest one."""

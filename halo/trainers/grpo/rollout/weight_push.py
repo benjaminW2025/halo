@@ -62,6 +62,8 @@ class WeightSyncSender(Protocol):
 
     def update_named_param(self, name: str, weights: torch.Tensor, *, owned: bool = False) -> None: ...
 
+    def wire_slot(self, name: str, shape: torch.Size, dtype: torch.dtype) -> torch.Tensor | None: ...
+
     def finish_weight_update(self) -> None: ...
 
     def abort_weight_update(self) -> None: ...
@@ -441,16 +443,37 @@ class _HubForwarder:
     def flush(self) -> None:
         self._guard.run(self._revert_held)
 
-    def _forward(self, name: str, tensor: torch.Tensor, bounded: bool) -> None:
+    def slot_for(self, name: str, shape: torch.Size, dtype: torch.dtype) -> torch.Tensor | None:
+        """The memory the sender would copy ``name`` into, as :meth:`send` forwards it, for the caller to build it in
+        place; ``None`` where the push sends it some other way."""
+        hub_name = self._sent_name(name)
+        if hub_name is None or self._fp8_plan is not None:
+            return None
+        return self._client.wire_slot(hub_name, shape, dtype)
+
+    def _sent_name(self, name: str) -> str | None:
+        """The hub name ``name`` goes out under; ``None`` when the push leaves it out or a reverse converter holds it."""
+        name = self._hub_key(name)
+        if name is None or not self._conversions:
+            return name
+        renamed, claimed_by = rename_source_key(name, self._renamings, self._converters, reverse=True)
+        return renamed if claimed_by is None else None
+
+    def _hub_key(self, name: str) -> str | None:
+        """``name`` under its family's hub key and without the PEFT wrapping; ``None`` for a param the push leaves out."""
         for layer_name, layer in self._ep_layers.items():
             prefix = f"{layer_name}."
             if name.startswith(prefix):
                 name = prefix + layer.FAMILY.to_hub_key(name[len(prefix) :])
                 break
         if self._peft_prefix is not None:
-            name = plain_peft_param_name(name, self._peft_prefix)
-            if name is None:
-                return
+            return plain_peft_param_name(name, self._peft_prefix)
+        return name
+
+    def _forward(self, name: str, tensor: torch.Tensor, bounded: bool) -> None:
+        name = self._hub_key(name)
+        if name is None:
+            return
         if not self._conversions:
             self._emit(name, tensor)
             return
@@ -492,6 +515,12 @@ class _HubForwarder:
         return tensor.untyped_storage().data_ptr() not in self._live_storage
 
 
+def _slot_in_layer(
+    forwarder: _HubForwarder, layer_name: str, key: str, shape: torch.Size, dtype: torch.dtype
+) -> torch.Tensor | None:
+    return forwarder.slot_for(f"{layer_name}.{key}", shape, dtype)
+
+
 def _send_ep_expert_weights(
     ep_layers: dict[str, EPMoELayerBase],
     forwarder: _HubForwarder | None,
@@ -530,7 +559,11 @@ def _send_ep_expert_weights(
         if index + ahead < len(layers):
             issue(index + ahead)
         pending = issued.popleft()
-        gathered = guard.run(pending.finish) if forwarder is not None and pending is not None else None
+        gathered = None
+        if forwarder is not None and pending is not None:
+            # A bank the hub layout builds goes straight into the wire where the push streams it.
+            place = partial(_slot_in_layer, forwarder, layer_name)
+            gathered = guard.run(partial(pending.finish, place=place))
         del pending
         if gathered:
             for param_name, param_data in gathered.items():

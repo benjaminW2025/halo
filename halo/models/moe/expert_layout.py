@@ -4,7 +4,7 @@ apply to full expert banks (every expert, every expert-TP shard) held in the mat
 from __future__ import annotations
 
 import enum
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
 import torch
@@ -33,6 +33,10 @@ INTERLEAVED_GLU_ROOTS: tuple[str, ...] = (
     "up_proj_bias",
     "down_proj_bias",
 )
+
+
+# Where a built bank goes, by its key, shape and dtype; ``None`` builds it anew.
+ExpertPlacement = Callable[[str, torch.Size, torch.dtype], torch.Tensor | None]
 
 
 class ExpertLayoutKind(enum.Enum):
@@ -76,9 +80,14 @@ class ExpertLayout:
             )
 
 
-def interleave_gate_up(gate: torch.Tensor, up: torch.Tensor) -> torch.Tensor:
-    """``[g0, u0, g1, u1, ...]`` along the last axis, for weights ``[E, H, M]`` and biases ``[E, M]`` alike."""
-    interleaved = torch.empty(*gate.shape[:-1], 2 * gate.shape[-1], device=gate.device, dtype=gate.dtype)
+def interleave_gate_up(gate: torch.Tensor, up: torch.Tensor, out: torch.Tensor | None = None) -> torch.Tensor:
+    """``[g0, u0, g1, u1, ...]`` along the last axis, for weights ``[E, H, M]`` and biases ``[E, M]`` alike, written into
+    ``out`` when given."""
+    interleaved = (
+        out
+        if out is not None
+        else torch.empty(*gate.shape[:-1], 2 * gate.shape[-1], device=gate.device, dtype=gate.dtype)
+    )
     interleaved[..., ::2] = gate
     interleaved[..., 1::2] = up
     return interleaved
@@ -117,10 +126,15 @@ def _per_expert_linear_weights(
 
 
 def to_hub_expert_tensors(
-    layout: ExpertLayout, tensors: Mapping[str, torch.Tensor], *, device: torch.device | str
+    layout: ExpertLayout,
+    tensors: Mapping[str, torch.Tensor],
+    *,
+    device: torch.device | str,
+    place: ExpertPlacement | None = None,
 ) -> dict[str, torch.Tensor]:
     """Keyed relative to the EP layer before the family's export renames. Raises on a tensor the layout has no branch
-    for, as an expert tensor dropped from the export loads and is wrong."""
+    for, as an expert tensor dropped from the export loads and is wrong. ``place`` may hand out the memory a built bank
+    is written into, by key, shape and dtype (``None`` builds it anew)."""
     accepted = _RUNTIME_KEYS[layout.kind]
     if unexpected := set(tensors) - accepted:
         raise ValueError(
@@ -145,7 +159,9 @@ def to_hub_expert_tensors(
             gate_up, gate_up_bias = tensors["gate_up_proj"], tensors.get("gate_up_proj_bias")
         else:
             up = gate.replace("gate", "up", 1)
-            gate_up = interleave_gate_up(tensors[gate], tensors[up])
+            shape = torch.Size((*tensors[gate].shape[:-1], 2 * tensors[gate].shape[-1]))
+            out = None if place is None else place(f"{prefix}gate_up_proj", shape, tensors[gate].dtype)
+            gate_up = interleave_gate_up(tensors[gate], tensors[up], out)
             gate_up_bias = None
             if f"{gate}_bias" in tensors:
                 gate_up_bias = interleave_gate_up(tensors[f"{gate}_bias"], tensors[f"{up}_bias"])
