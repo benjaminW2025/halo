@@ -59,7 +59,7 @@ class ReadyGather:
     def __init__(self, tensors: dict):
         self._tensors = tensors
 
-    def finish(self) -> dict:
+    def finish(self, place=None) -> dict:
         return self._tensors
 
 

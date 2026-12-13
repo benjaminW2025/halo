@@ -8,7 +8,7 @@ from halo.weight_sync.chunking import ManifestEntry, plan_wire_buffers
 from halo.weight_sync.clients.sglang import SGLangWeightSyncClient
 from halo.weight_sync.clients.vllm import VLLMWeightSyncClient
 from halo.weight_sync.pool import WeightSyncPool
-from halo.weight_sync.transport.packed_broadcast import pack_tensors
+from halo.weight_sync.transport.packed_broadcast import PACKED_NUM_BUFFERS, pack_tensors
 from tests.common.weight_sync import ServerlessSGLangClient, Wire, offline_client, push
 
 _BUFFER = 1000
@@ -97,15 +97,15 @@ def test_a_tensor_built_in_its_wire_slot_goes_out_without_a_copy(monkeypatch):
 
 
 def test_no_slot_is_handed_out_over_a_buffer_still_to_be_sent(monkeypatch):
-    """A slot carries one buffer at a time: a tensor of the buffer after next would overwrite the unsent one."""
+    """A slot carries one buffer at a time: a tensor of a buffer past the slots in flight would overwrite an unsent one."""
     wire = Wire()
     pool = _pool(monkeypatch, [wire])
     _push(pool, _tensors(0))
     second = _tensors(1)
     entries = [ManifestEntry.of(name, tensor) for name, tensor in second]
     buffers = plan_wire_buffers(entries, _BUFFER)
-    assert len(buffers) > 2, "the push must span three buffers, or the refusal is vacuous"
-    far_name, far = second[buffers[2].start]
+    assert len(buffers) > PACKED_NUM_BUFFERS, "the push must outrun its slots, or the refusal is vacuous"
+    far_name, far = second[buffers[PACKED_NUM_BUFFERS].start]
     assert pool.wire_slot(far_name, far.shape, far.dtype) is None, "nothing is open before the first tensor"
     pool.update_named_param(*second[0])
 

@@ -264,7 +264,9 @@ def _gather_worker(rank: int, out: str, ep_size: int, etp_size: int, fail_at: in
     gather_module.all_gather_cat = failing_gather
     gather_module.gather_cat_to_rank = failing_gather_to_rank
     # The sync's destination device; this host has none.
-    gather_module.to_hub_expert_tensors = lambda spec, tensors, *, device: real_hub(spec, tensors, device="cpu")
+    gather_module.to_hub_expert_tensors = lambda spec, tensors, *, device, place=None: real_hub(
+        spec, tensors, device="cpu", place=place
+    )
     world = ep_size * etp_size
     etp_ranks = [[r for r in range(world) if r // etp_size == i] for i in range(ep_size)]
     ep_ranks = [[r for r in range(world) if r % etp_size == i] for i in range(etp_size)]

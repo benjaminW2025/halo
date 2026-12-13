@@ -52,7 +52,9 @@ def _worker(rank: int, out: str, group_lists: list[list[int]], ahead: int) -> No
     os.environ["HALO_WEIGHT_SYNC_GATHER_AHEAD"] = str(ahead)
     collectives._GATHER_WINDOW_BYTES = WINDOW_BYTES
     real_hub = gather_module.to_hub_expert_tensors
-    gather_module.to_hub_expert_tensors = lambda spec, tensors, *, device: real_hub(spec, tensors, device="cpu")
+    gather_module.to_hub_expert_tensors = lambda spec, tensors, *, device, place=None: real_hub(
+        spec, tensors, device="cpu", place=place
+    )
     trace: list[str] = []
     real_reduce, real_all_gather = dist.reduce, dist.all_gather_into_tensor
 

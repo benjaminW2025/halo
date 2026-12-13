@@ -150,9 +150,9 @@ def test_per_expert_split_never_runs_off_the_writer(ep_group, monkeypatch):
     splits = []
     real_layout = expert_gather.to_hub_expert_tensors
 
-    def counting_layout(layout, tensors, *, device):
+    def counting_layout(layout, tensors, *, device, place=None):
         splits.append(len(tensors))
-        return real_layout(layout, tensors, device=device)
+        return real_layout(layout, tensors, device=device, place=place)
 
     monkeypatch.setattr(expert_gather, "to_hub_expert_tensors", counting_layout)
     layer = _PerExpertGatherLayer()
