@@ -19,7 +19,7 @@
           "GET /v1/models timeout=10 session retry(total=5,connect=5,read=5,status=3,allowed_methods=[GET,POST],status_forcelist=[500,502,503],backoff_factor=2)",
           "POST /v1/completions {\"max_tokens\":1,\"model\":\"fake-model\",\"prompt\":\"ping\",\"temperature\":0.0} timeout=60 single-shot retry(total=0,read=False)",
           "GET /get_world_size timeout=10 single-shot retry(total=0,read=False)",
-          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":1073741824,\"packed_num_buffers\":2,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
+          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":536870912,\"packed_num_buffers\":3,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
         ],
         "transport": [
           "form communicator"
@@ -92,7 +92,7 @@
           "GET /v1/models timeout=10 session retry(total=5,connect=5,read=5,status=3,allowed_methods=[GET,POST],status_forcelist=[500,502,503],backoff_factor=2)",
           "POST /v1/completions {\"max_tokens\":1,\"model\":\"fake-model\",\"prompt\":\"ping\",\"temperature\":0.0} timeout=60 single-shot retry(total=0,read=False)",
           "GET /get_world_size timeout=10 single-shot retry(total=0,read=False)",
-          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":1073741824,\"packed_num_buffers\":2,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
+          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":536870912,\"packed_num_buffers\":3,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
         ],
         "transport": [
           "form communicator"
@@ -163,7 +163,7 @@
           "GET /v1/models timeout=10 session retry(total=5,connect=5,read=5,status=3,allowed_methods=[GET,POST],status_forcelist=[500,502,503],backoff_factor=2)",
           "POST /v1/completions {\"max_tokens\":1,\"model\":\"fake-model\",\"prompt\":\"ping\",\"temperature\":0.0} timeout=60 single-shot retry(total=0,read=False)",
           "GET /get_world_size timeout=10 single-shot retry(total=0,read=False)",
-          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":1073741824,\"packed_num_buffers\":2,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
+          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":536870912,\"packed_num_buffers\":3,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
         ],
         "transport": [],
         "at_exit_hooks": 0
@@ -195,7 +195,7 @@
           "GET /v1/models timeout=10 session retry(total=5,connect=5,read=5,status=3,allowed_methods=[GET,POST],status_forcelist=[500,502,503],backoff_factor=2)",
           "POST /v1/completions {\"max_tokens\":1,\"model\":\"fake-model\",\"prompt\":\"ping\",\"temperature\":0.0} timeout=60 single-shot retry(total=0,read=False)",
           "GET /get_world_size timeout=10 single-shot retry(total=0,read=False)",
-          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":1073741824,\"packed_num_buffers\":2,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
+          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":536870912,\"packed_num_buffers\":3,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
         ],
         "transport": [
           "form communicator",
@@ -230,7 +230,7 @@
           "GET /v1/models timeout=10 session retry(total=5,connect=5,read=5,status=3,allowed_methods=[GET,POST],status_forcelist=[500,502,503],backoff_factor=2)",
           "POST /v1/completions {\"max_tokens\":1,\"model\":\"fake-model\",\"prompt\":\"ping\",\"temperature\":0.0} timeout=60 single-shot retry(total=0,read=False)",
           "GET /get_world_size timeout=10 single-shot retry(total=0,read=False)",
-          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":1073741824,\"packed_num_buffers\":2,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
+          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":536870912,\"packed_num_buffers\":3,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
         ],
         "transport": [],
         "at_exit_hooks": 0
@@ -262,7 +262,7 @@
           "GET /v1/models timeout=10 session retry(total=5,connect=5,read=5,status=3,allowed_methods=[GET,POST],status_forcelist=[500,502,503],backoff_factor=2)",
           "POST /v1/completions {\"max_tokens\":1,\"model\":\"fake-model\",\"prompt\":\"ping\",\"temperature\":0.0} timeout=60 single-shot retry(total=0,read=False)",
           "GET /get_world_size timeout=10 single-shot retry(total=0,read=False)",
-          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":1073741824,\"packed_num_buffers\":2,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
+          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":536870912,\"packed_num_buffers\":3,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
         ],
         "transport": [],
         "at_exit_hooks": 0
@@ -294,7 +294,7 @@
           "GET /v1/models timeout=10 session retry(total=5,connect=5,read=5,status=3,allowed_methods=[GET,POST],status_forcelist=[500,502,503],backoff_factor=2)",
           "POST /v1/completions {\"max_tokens\":1,\"model\":\"fake-model\",\"prompt\":\"ping\",\"temperature\":0.0} timeout=60 single-shot retry(total=0,read=False)",
           "GET /get_world_size timeout=10 single-shot retry(total=0,read=False)",
-          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":1073741824,\"packed_num_buffers\":2,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
+          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":536870912,\"packed_num_buffers\":3,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
         ],
         "transport": [
           "form communicator"
@@ -352,7 +352,7 @@
           "GET /v1/models timeout=10 session retry(total=5,connect=5,read=5,status=3,allowed_methods=[GET,POST],status_forcelist=[500,502,503],backoff_factor=2)",
           "POST /v1/completions {\"max_tokens\":1,\"model\":\"fake-model\",\"prompt\":\"ping\",\"temperature\":0.0} timeout=60 single-shot retry(total=0,read=False)",
           "GET /get_world_size timeout=10 single-shot retry(total=0,read=False)",
-          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":1073741824,\"packed_num_buffers\":2,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
+          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":536870912,\"packed_num_buffers\":3,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
         ],
         "transport": [
           "form communicator"
@@ -410,7 +410,7 @@
           "GET /v1/models timeout=10 session retry(total=5,connect=5,read=5,status=3,allowed_methods=[GET,POST],status_forcelist=[500,502,503],backoff_factor=2)",
           "POST /v1/completions {\"max_tokens\":1,\"model\":\"fake-model\",\"prompt\":\"ping\",\"temperature\":0.0} timeout=60 single-shot retry(total=0,read=False)",
           "GET /get_world_size timeout=10 single-shot retry(total=0,read=False)",
-          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":1073741824,\"packed_num_buffers\":2,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
+          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":536870912,\"packed_num_buffers\":3,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
         ],
         "transport": [
           "form communicator"
@@ -475,7 +475,7 @@
           "GET /v1/models timeout=10 session retry(total=5,connect=5,read=5,status=3,allowed_methods=[GET,POST],status_forcelist=[500,502,503],backoff_factor=2)",
           "POST /v1/completions {\"max_tokens\":1,\"model\":\"fake-model\",\"prompt\":\"ping\",\"temperature\":0.0} timeout=60 single-shot retry(total=0,read=False)",
           "GET /get_world_size timeout=10 single-shot retry(total=0,read=False)",
-          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":1073741824,\"packed_num_buffers\":2,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
+          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":536870912,\"packed_num_buffers\":3,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
         ],
         "transport": [
           "form communicator"
@@ -542,7 +542,7 @@
           "GET /v1/models timeout=10 session retry(total=5,connect=5,read=5,status=3,allowed_methods=[GET,POST],status_forcelist=[500,502,503],backoff_factor=2)",
           "POST /v1/completions {\"max_tokens\":1,\"model\":\"fake-model\",\"prompt\":\"ping\",\"temperature\":0.0} timeout=60 single-shot retry(total=0,read=False)",
           "GET /get_world_size timeout=10 single-shot retry(total=0,read=False)",
-          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":1073741824,\"packed_num_buffers\":2,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
+          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":536870912,\"packed_num_buffers\":3,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
         ],
         "transport": [
           "form communicator"
@@ -602,7 +602,7 @@
           "GET /v1/models timeout=10 session retry(total=5,connect=5,read=5,status=3,allowed_methods=[GET,POST],status_forcelist=[500,502,503],backoff_factor=2)",
           "POST /v1/completions {\"max_tokens\":1,\"model\":\"fake-model\",\"prompt\":\"ping\",\"temperature\":0.0} timeout=60 single-shot retry(total=0,read=False)",
           "GET /get_world_size timeout=10 single-shot retry(total=0,read=False)",
-          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":1073741824,\"packed_num_buffers\":2,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
+          "POST /init_weight_transfer_engine {\"init_info\":{\"master_address\":\"127.0.0.1\",\"master_port\":\"<group port>\",\"packed\":true,\"packed_buffer_size_bytes\":536870912,\"packed_num_buffers\":3,\"rank_offset\":1,\"world_size\":2}} timeout=120 single-shot retry(total=0,read=False)"
         ],
         "transport": [
           "form communicator"
