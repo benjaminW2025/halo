@@ -54,7 +54,7 @@ def test_a_lone_clients_second_push_streams_too(monkeypatch):
     client = wire.attach(offline_client(VLLMWeightSyncClient))
     push(client, _tensors(0))
     assert wire.streamed == [] and len(wire.chunks) > 1
-    assert client.streams_next_push
+    assert client._pushes.streams_next_push
 
     second = _tensors(1)
     push(client, second)

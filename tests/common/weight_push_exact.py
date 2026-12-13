@@ -423,7 +423,7 @@ def run_push_exactness(ctx: Ctx, row: argparse.Namespace) -> dict:
         """One full push and, on rank 0, how far it left the served log-probs from the baseline."""
         sender = _RoundSender(client, **sender_args) if ctx.rank == 0 else None
         with _sent_as_declared(sender_args):
-            streams = ctx.rank == 0 and client.streams_next_push
+            streams = ctx.rank == 0 and client._pushes.streams_next_push
             sync_weights_to_client(model, sender, ctx.rank == 0, True)
         metrics["streamed_pushes"] += streams
         ctx.barrier()

@@ -515,12 +515,6 @@ class _HubForwarder:
         return tensor.untyped_storage().data_ptr() not in self._live_storage
 
 
-def _slot_in_layer(
-    forwarder: _HubForwarder, layer_name: str, key: str, shape: torch.Size, dtype: torch.dtype
-) -> torch.Tensor | None:
-    return forwarder.slot_for(f"{layer_name}.{key}", shape, dtype)
-
-
 def _send_ep_expert_weights(
     ep_layers: dict[str, EPMoELayerBase],
     forwarder: _HubForwarder | None,
@@ -562,8 +556,14 @@ def _send_ep_expert_weights(
         gathered = None
         if forwarder is not None and pending is not None:
             # A bank the hub layout builds goes straight into the wire where the push streams it.
-            place = partial(_slot_in_layer, forwarder, layer_name)
-            gathered = guard.run(partial(pending.finish, place=place))
+            gathered = guard.run(
+                partial(
+                    pending.finish,
+                    place=lambda key, shape, dtype, layer=layer_name: forwarder.slot_for(
+                        f"{layer}.{key}", shape, dtype
+                    ),
+                )
+            )
         del pending
         if gathered:
             for param_name, param_data in gathered.items():

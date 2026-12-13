@@ -32,7 +32,7 @@ class _Engine:
 
     DROPPED_BALANCING_BIAS_MODEL_TYPES: frozenset[str] = frozenset()
     STREAMS_DECLARED_PUSH = False
-    streams_next_push = False
+    _pushes = SimpleNamespace(streams_next_push=False)
 
     def __init__(self, held: dict[str, torch.Tensor], backend: str, drop_from_push: str | None = None):
         self.held = {name: tensor.clone() for name, tensor in held.items()}

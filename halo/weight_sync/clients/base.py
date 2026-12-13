@@ -684,11 +684,6 @@ class WeightSyncClientBase(UpdateStream, ABC):
         """Where the push in progress would copy ``name`` on the wire, for its producer to build it there."""
         return self._pushes.wire_slot(name, shape, dtype)
 
-    @property
-    def streams_next_push(self) -> bool:
-        """Whether the next push is declared ahead, from the last one's tensors, should it start with the same."""
-        return self._pushes.streams_next_push
-
     def finish_weight_update(self) -> None:
         self._pushes.require_complete()
         super().finish_weight_update()
