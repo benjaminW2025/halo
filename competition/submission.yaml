@@ -58,7 +58,7 @@ run:
   config: "scripts/benchmarks/reference/configs/gpt-oss-20b-online-grpo-ep2.yaml"        # path of the configuration it uses, if any
   gpus: 3           # GPUs it needs, 1 to 8, on one node
   hardware: "H200"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: 6        # how long the command takes on that hardware
+  minutes: 7        # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
