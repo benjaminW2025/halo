@@ -97,7 +97,8 @@ def test_a_tensor_built_in_its_wire_slot_goes_out_without_a_copy(monkeypatch):
 
 
 def test_no_slot_is_handed_out_over_a_buffer_still_to_be_sent(monkeypatch):
-    """A slot carries one buffer at a time: a tensor of a buffer past the slots in flight would overwrite an unsent one."""
+    """A slot carries one buffer at a time: a tensor of a buffer past the slots in flight would overwrite an unsent
+    one."""
     wire = Wire()
     pool = _pool(monkeypatch, [wire])
     _push(pool, _tensors(0))
